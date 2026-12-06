@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 
 import { appendNote, applyFocus, applyPlanOps, archiveSettled, emptyProject, markDone, noteSection, PmError, removeNote, type Project } from '../../src/core/model'
 import { findQuote } from '../../src/core/quote'
-import { PIN_MAX_LINES, renderBrief, renderPin, renderPmContext } from '../../src/core/render'
+import { PM_MAX_LINES, renderBrief, renderLines, renderPmContext } from '../../src/core/render'
 import { PROMPT_HEAD, PROMPT_TAIL, Store, VALUE_MAX, type Backend, type Key } from '../../src/store'
 import { runTool, SPECS, INIT_SPEC } from '../../src/tools'
 import { METHOD } from '../../src/method'
@@ -53,18 +53,18 @@ test('a detour goes under the current focus and popping returns to it', () => {
   assert.match(d.message, /pop back to: Search API › ranking/)
   const detour = p.plan.nodes.at(-1)!
   assert.deepEqual([detour.parent, detour.detour, p.focus.length], ['n2', true, 2])
-  assert.match(renderPin(p, { turnsSinceLog: 0, nudges: [] }), /focus: Search API › ranking › \[detour\] fix flaky fixture/)
+  assert.match(renderLines(p, { turnsSinceLog: 0, nudges: [] }), /focus: Search API › ranking › \[detour\] fix flaky fixture/)
   const back = applyFocus(p, { op: 'pop' }, NOW)
   assert.match(back.message, /still doing.*Back to: Search API › ranking/s)
 })
 
-test('the pin stays within its lines and carries a nudge in place of the drift line', () => {
+test('the [pm] lines stay within its lines and carries a nudge in place of the drift line', () => {
   const p = applyFocus(seeded(), { op: 'push', node: 'n2' }, NOW).project
-  const pin = renderPin(p, { turnsSinceLog: 3, nudges: [] })
-  assert.ok(pin.split('\n').length <= PIN_MAX_LINES)
-  assert.match(pin, /done when: p95 < 50ms/)
-  assert.match(pin, /outside the focus/)
-  assert.match(renderPin(p, { turnsSinceLog: 3, nudges: ['last turn changed files without a pm_log'] }), /without a pm_log/)
+  const lines = renderLines(p, { turnsSinceLog: 3, nudges: [] })
+  assert.ok(lines.split('\n').length <= PM_MAX_LINES)
+  assert.match(lines, /done when: p95 < 50ms/)
+  assert.match(lines, /outside the focus/)
+  assert.match(renderLines(p, { turnsSinceLog: 3, nudges: ['last turn changed files without a pm_log'] }), /without a pm_log/)
 })
 
 test('quotes are matched loosely on form and strictly on words', () => {
@@ -184,10 +184,10 @@ test('the brief shows permanent notes, every decision in force, review waiting a
   assert.match(deeper, /fix fixture \(detour\)  ◀ focus/)
   // What binds comes before the tree.
   assert.ok(brief.indexOf('Decisions the human made') < brief.indexOf('Plan ('))
-  const pin = renderPin(p, { turnsSinceLog: 0, nudges: ['edit nudge', 'dispatch nudge'], workers: { a7: 'n2' } })
-  assert.match(pin, /review waiting: n3 · workers out: 1/)
-  assert.match(pin, /edit nudge · dispatch nudge/)
-  assert.ok(pin.split('\n').length <= PIN_MAX_LINES)
+  const lines = renderLines(p, { turnsSinceLog: 0, nudges: ['edit nudge', 'dispatch nudge'], workers: { a7: 'n2' } })
+  assert.match(lines, /review waiting: n3 · workers out: 1/)
+  assert.match(lines, /edit nudge · dispatch nudge/)
+  assert.ok(lines.split('\n').length <= PM_MAX_LINES)
 })
 
 test('the brief of a busy session stays within a working budget', () => {

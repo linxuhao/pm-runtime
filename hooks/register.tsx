@@ -3,16 +3,15 @@
 import { atom, read, update, type Register } from 'claude-code'
 
 import { addDecision, endPlan, PmError, type Project } from '../src/core/model'
-import { focusPath, renderBrief, renderPin, renderPmContext } from '../src/core/render'
+import { focusPath, renderBrief, renderLines, renderPmContext } from '../src/core/render'
 import { formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/core/time'
 import { METHOD, TIME_RULE } from '../src/method'
 import { Store, type Key } from '../src/store'
 import { INIT_SPEC, runTool, SPECS, type ToolName } from '../src/tools'
 import { PANE_ID, toView, type View } from '../src/view'
 
-const PLUGIN = 'pm-runtime'
-const WORKER = `${PLUGIN}:worker`
-const REVIEWER = `${PLUGIN}:reviewer`
+const WORKER = 'pm-runtime:worker'
+const REVIEWER = 'pm-runtime:reviewer'
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit'])
 /** Calls that do the work itself; reading and searching with the human is exploration. */
 const WORK_TOOLS = new Set([...EDIT_TOOLS, 'Bash'])
@@ -170,6 +169,12 @@ async function registerTools($: any) {
   S.toolsRegistered = true
 }
 
+/** A pm_* call's own arguments, without the keys the engine adds. */
+function toolInput(call: object): Record<string, unknown> {
+  const { tool: _t, tool_use_id: _id, agentId: _a, consent: _c, ...input } = call as Record<string, unknown>
+  return input
+}
+
 /** Logs a worker's or reviewer's report and moves a completed worker's own node to review. */
 async function recordReport($: any, s: Store, report: { agentId: string; subagentType: string; status: string; text: string }) {
   const rt = await s.runtime()
@@ -250,7 +255,7 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // ---- the method, the pin and the brief ----------------------------------------
+  // ---- the method, the [pm] lines and the brief ----------------------------------------
 
   on('prompt.compose', async ($, e, next) => {
     const ran = await next(e)
@@ -258,10 +263,10 @@ export const register: Register = (on, options) => {
     if (!e.tools.includes('Agent')) return ran
     // Both sections are static text, so the system prompt changes only when a plan starts or ends.
     const sections = [...ran.sections]
-    if (S.stamps) sections.push({ id: `${PLUGIN}:time`, text: TIME_RULE, scope: 'session' as const })
+    if (S.stamps) sections.push({ id: 'pm-runtime:time', text: TIME_RULE, scope: 'session' as const })
     if (await (await ensure($)).exists()) {
       count('prompt.compose')
-      sections.push({ id: `${PLUGIN}:method`, text: METHOD, scope: 'session' as const })
+      sections.push({ id: 'pm-runtime:method', text: METHOD, scope: 'session' as const })
     }
     return { sections }
   })
@@ -284,9 +289,9 @@ export const register: Register = (on, options) => {
       await s.rememberPrompt(e.text, now())
       const project = await s.load()
       const rt = await s.runtime()
-      const pin = renderPin(project, { turnsSinceLog: rt.turns - rt.last_log_turn, nudges, workers: rt.dispatches })
+      const lines = renderLines(project, { turnsSinceLog: rt.turns - rt.last_log_turn, nudges, workers: rt.dispatches })
       nudges.length = 0
-      return fresh ? `${renderBrief(project, rt.dispatches)}\n${pin}` : pin
+      return fresh ? `${renderBrief(project, rt.dispatches)}\n${lines}` : lines
     })
     if (fresh) await $.state.set(BRIEFED, true)
     S.briefNext = false
@@ -330,15 +335,15 @@ export const register: Register = (on, options) => {
 
   const TOOL_NAMES = new Set<string>([INIT_SPEC, ...SPECS].map(s => s.name))
   on('tool.run', { tool: /^mcp__pm-runtime__pm_[a-z]+$/ }, async ($, e, next) => {
-      const name = String(e.tool).replace(`mcp__${PLUGIN}__`, '') as ToolName
+      const name = String(e.tool).replace('mcp__pm-runtime__', '') as ToolName
       if (!TOOL_NAMES.has(name)) return next(e)
       // The books are the PM's. A subagent is not offered these tools; this refuses one that calls anyway.
-      if ((e as { agentId?: string }).agentId) {
+      if (e.agentId) {
         return { deny: 'the pm_* tools belong to the PM session; put what you found, and any proposal, in your report' }
       }
       count(`tool:${name}`)
       const s = await ensure($)
-      const { tool: _t, tool_use_id: _id, agentId: _a, consent: _c, ...input } = e as Record<string, unknown>
+      const input = toolInput(e)
       try {
         const text = await serial(async () => {
           const out = await runTool(name, input, {
@@ -377,7 +382,7 @@ export const register: Register = (on, options) => {
   on('tool.offer', async ($, e, next) => {
     const ev = e as { agentId?: string; tool?: string; name?: string }
     const name = ev.tool ?? ev.name ?? ''
-    if (ev.agentId && name.startsWith(`mcp__${PLUGIN}__`)) return { isOffered: false }
+    if (ev.agentId && name.startsWith('mcp__pm-runtime__')) return { isOffered: false }
     return next(e)
   })
 

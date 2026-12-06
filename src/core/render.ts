@@ -1,4 +1,4 @@
-// What the model reads: the per-turn pin, the full brief, and the <pm-context> block a
+// What the model reads: the per-turn [pm] lines, the full brief, and the <pm-context> block a
 // worker gets. Each has a budget; test/unit/render.spec.ts measures them.
 
 import {
@@ -6,7 +6,7 @@ import {
   type Decision, type PlanNode, type Project,
 } from './model'
 
-export const PIN_MAX_LINES = 6
+export const PM_MAX_LINES = 6
 /** Temporary notes are what is in flight; the brief shows the newest lines of them. */
 export const BRIEF_TEMP_LINES = 40
 /** Permanent notes are durable and shown whole, except in a worker's context. */
@@ -32,10 +32,10 @@ const inReview = (project: Project) => project.plan.nodes.filter(n => n.state ==
 /** Agent id → node, for the workers dispatched that have not reported. */
 export type Workers = Readonly<Record<string, string>>
 
-export type PinFacts = { turnsSinceLog: number; nudges: readonly string[]; workers?: Workers }
+export type LineFacts = { turnsSinceLog: number; nudges: readonly string[]; workers?: Workers }
 
-/** At most PIN_MAX_LINES lines, sent beside every prompt the human types. */
-export const renderPin = (project: Project, facts: PinFacts): string => {
+/** At most PM_MAX_LINES lines, sent beside every prompt the human types. */
+export const renderLines = (project: Project, facts: LineFacts): string => {
   const top = project.focus.at(-1)
   const node = top ? nodeById(project.plan, top.node) : undefined
   const open = project.questions.filter(q => q.status === 'open').length
@@ -60,7 +60,7 @@ export const renderPin = (project: Project, facts: PinFacts): string => {
       ? `[pm] ${facts.nudges.map(n => clip(oneLine(n), 220)).join(' · ')}`
       : '[pm] outside the focus? say so, and ask the human: new node, detour, or replan?',
   )
-  return lines.slice(0, PIN_MAX_LINES).join('\n')
+  return lines.slice(0, PM_MAX_LINES).join('\n')
 }
 
 const treeLines = (project: Project, onStack: Set<string>): string[] => {

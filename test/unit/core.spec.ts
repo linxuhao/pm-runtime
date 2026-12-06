@@ -3,11 +3,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { appendNote, applyFocus, applyPlanOps, emptyProject, noteSection, PmError } from '../../src/core/model'
+import { appendNote, applyFocus, applyPlanOps, archiveSettled, emptyProject, markDone, noteSection, PmError, removeNote, type Project } from '../../src/core/model'
 import { findQuote } from '../../src/core/quote'
 import { PIN_MAX_LINES, renderBrief, renderPin, renderPmContext } from '../../src/core/render'
-import { Store, VALUE_MAX, type Backend, type Key } from '../../src/store'
-import { runTool } from '../../src/tools'
+import { PROMPT_HEAD, PROMPT_TAIL, Store, VALUE_MAX, type Backend, type Key } from '../../src/store'
+import { runTool, SPECS, INIT_SPEC } from '../../src/tools'
+import { METHOD } from '../../src/method'
 
 const NOW = '2026-12-06T02:00:00Z'
 
@@ -139,5 +140,125 @@ test('the kept values stay under the engine\'s per-value limit', async () => {
   const big = 'z'.repeat(2000)
   await assert.rejects(async () => {
     for (let i = 0; i < 60; i += 1) await runTool('pm_note', { section: 'temporary', text: big }, { store, now: NOW })
-  }, /trim the temporary notes/)
+  }, /pm_note remove/)
+})
+
+// ---- v0.3.0: lessons from AItelier's driver and steward history ----------------------
+
+test('a short quote counts only as a whole recent prompt, never inside a word or a question', () => {
+  const prompts = ['token parser first', '这样可以吗？', 'eyes on the bench', '同意', 'OK.']
+  assert.equal(findQuote('ok', ['token parser first']), undefined)
+  assert.equal(findQuote('可以', ['这样可以吗？']), undefined)
+  assert.equal(findQuote('yes', ['eyes on the bench']), undefined)
+  assert.ok(findQuote('同意', prompts))
+  assert.ok(findQuote('ok', prompts))
+  const old = ['同意', ...Array.from({ length: 12 }, (_, i) => `later prompt number ${i}`)]
+  assert.equal(findQuote('同意', old), undefined)
+  assert.ok(findQuote('later prompt number 0', old))
+})
+
+test('a long paste keeps its head and tail, so a decision at either end can be quoted', async () => {
+  const store = new Store(memBackend())
+  const long = `Decision up front: use SQLite. ${'filler '.repeat(4000)} And at the end: ship on Friday.`
+  await store.rememberPrompt(long, NOW)
+  const [kept] = await store.prompts()
+  assert.ok(kept!.length <= PROMPT_HEAD + PROMPT_TAIL + 10)
+  assert.ok(findQuote('use SQLite', [kept!]))
+  assert.ok(findQuote('ship on Friday', [kept!]))
+})
+
+test('the brief shows permanent notes, every decision in force, review waiting and workers out', () => {
+  let p: Project = applyFocus(seeded(), { op: 'push', node: 'n2' }, NOW).project
+  p = { ...p, notes: appendNote(appendNote(p.notes, 'permanent', 'ranking is BM25 over title+body'), 'temporary', 'bench flaky on CI') }
+  for (let i = 1; i <= 45; i += 1) p.decisions.push({ id: `D${i}`, at: NOW, text: `rule ${i}`, by: 'human' })
+  p.plan.nodes.find(n => n.id === 'n3')!.state = 'review'
+  const brief = renderBrief(p, { a7: 'n2' })
+  assert.match(brief, /ranking is BM25/)
+  assert.match(brief, /bench flaky on CI/)
+  assert.match(brief, /- D1: rule 1\n/)
+  assert.match(brief, /- D45: rule 45/)
+  assert.match(brief, /Waiting for your review: n3/)
+  assert.match(brief, /a7 on n2/)
+  // What binds comes before the tree.
+  assert.ok(brief.indexOf('Decisions the human made') < brief.indexOf('Plan ('))
+  const pin = renderPin(p, { turnsSinceLog: 0, nudges: ['edit nudge', 'dispatch nudge'], workers: { a7: 'n2' } })
+  assert.match(pin, /review waiting: n3 · workers out: 1/)
+  assert.match(pin, /edit nudge · dispatch nudge/)
+  assert.ok(pin.split('\n').length <= PIN_MAX_LINES)
+})
+
+test('the brief of a busy session stays within a working budget', () => {
+  let p: Project = seeded()
+  const ops = []
+  for (let i = 0; i < 60; i += 1) ops.push({ op: 'add' as const, title: `task ${i} with a realistic title of some length`, parent: 'n1', done_when: 'tests pass and the human accepts' })
+  p = { ...p, plan: applyPlanOps(p.plan, ops, NOW).plan }
+  for (let i = 1; i <= 60; i += 1) p.decisions.push({ id: `D${i}`, at: NOW, text: `a binding rule the human stated, number ${i}, about one line long`, by: 'human' })
+  for (let i = 0; i < 20; i += 1) p = { ...p, notes: appendNote(p.notes, 'permanent', `design fact ${i}: something that stays true about the system`) }
+  for (let i = 0; i < 80; i += 1) p = { ...p, notes: appendNote(p.notes, 'temporary', `in flight ${i}`) }
+  const brief = renderBrief(p)
+  assert.ok(brief.length < 16_000, `brief is ${brief.length} chars`)
+  assert.match(brief, /40 older lines not shown/)
+})
+
+test('a settled subtree leaves the plan for the archive; the focus stack and open work stay', () => {
+  let p: Project = applyFocus(seeded(), { op: 'push', node: 'n3' }, NOW).project
+  p = { ...p, plan: markDone(markDone(p.plan, 'n2', 'bench', NOW), 'n1', 'all done', NOW) }
+  p = { ...p, plan: markDone(p.plan, 'n3', 'written', NOW) }
+  const r = archiveSettled(p)
+  assert.deepEqual(r.archived.map(n => n.id).sort(), ['n1', 'n2'])
+  assert.deepEqual(r.project.plan.nodes.map(n => n.id), ['n3'])
+  assert.equal(r.project.plan.archived, 2)
+})
+
+test('a session that outgrows the limit archives settled work instead of refusing every write', async () => {
+  const backend = memBackend()
+  const store = new Store(backend)
+  const ctx = { store, now: NOW }
+  await runTool('pm_init', { goal: 'g' }, ctx)
+  const long = 'x'.repeat(900)
+  for (let i = 0; i < 80; i += 1) {
+    await runTool('pm_plan', { ops: [{ op: 'add', title: `t${i}`, intent: long, done_when: long }] }, ctx)
+    await runTool('pm_done', { node: `n${i + 1}`, evidence: 'ok' }, ctx)
+  }
+  const project = backend.kept.get('project') as Project
+  assert.ok(JSON.stringify(project).length < VALUE_MAX)
+  assert.ok((project.plan.archived ?? 0) > 0)
+  assert.ok((backend.kept.get('archive') as unknown[]).length > 0)
+  assert.match(await runTool('pm_status', { all: true }, ctx), /Archived nodes/)
+})
+
+test('notes can be removed by a unique match', async () => {
+  let n = appendNote(appendNote(emptyProject('g').notes, 'temporary', 'bench is flaky'), 'temporary', 'bench moved to CI')
+  assert.throws(() => removeNote(n, 'temporary', 'bench'), /2 temporary note lines/)
+  n = removeNote(n, 'temporary', 'flaky')
+  assert.equal(noteSection(n, 'temporary'), '- bench moved to CI')
+  const store = new Store(memBackend())
+  await runTool('pm_init', { goal: 'g' }, { store, now: NOW })
+  await runTool('pm_note', { section: 'permanent', text: 'uses BM25' }, { store, now: NOW })
+  assert.match(await runTool('pm_note', { op: 'remove', section: 'permanent', text: 'BM25' }, { store, now: NOW }), /Removed/)
+})
+
+test('the goal changes only with the human\'s words, and the old goal is logged', async () => {
+  const store = new Store(memBackend())
+  const ctx = { store, now: NOW }
+  await runTool('pm_init', { goal: 'Ship search' }, ctx)
+  await assert.rejects(runTool('pm_plan', { ops: [{ op: 'goal', goal: 'Ship search and ads' }] }, ctx), /quote is required/)
+  await store.rememberPrompt('let us widen it: search and ads together', NOW)
+  await runTool('pm_plan', { ops: [{ op: 'goal', goal: 'Ship search and ads' }], quote: 'search and ads together' }, ctx)
+  assert.match(JSON.stringify(await store.readLog(1)), /goal was: Ship search/)
+})
+
+test('refusals name the ids that exist, and a stringified ops list is accepted', async () => {
+  const store = new Store(memBackend())
+  const ctx = { store, now: NOW }
+  await runTool('pm_init', { goal: 'g' }, ctx)
+  await runTool('pm_plan', { ops: JSON.stringify([{ op: 'add', title: 'a' }, { op: 'add', title: 'b' }]) }, ctx)
+  await assert.rejects(runTool('pm_focus', { op: 'push', node: 'n9' }, ctx), /no node n9\. Open nodes: n1, n2/)
+})
+
+test('the method and the agents name only tools the runtime registers', () => {
+  const names = new Set([INIT_SPEC, ...SPECS].map(s => s.name))
+  for (const m of METHOD.matchAll(/\bpm_[a-z]+/g)) assert.ok(names.has(m[0] as never), `METHOD names ${m[0]}`)
+  assert.match(METHOD, /pm-runtime:worker/)
+  assert.match(METHOD, /pm-runtime:reviewer/)
 })

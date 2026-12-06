@@ -3,12 +3,12 @@
 // routes `tool.run` here.
 
 import {
-  addDecision, addQuestion, answerQuestion, appendNote, applyFocus, applyPlanOps, emptyProject,
-  markDone, nodeById, PmError, type FocusOp, type PlanOp, type Project,
+  addDecision, addQuestion, answerQuestion, appendNote, applyFocus, applyPlanOps, archiveSettled, emptyProject,
+  markDone, nodeById, noteSection, PmError, removeNote, type FocusOp, type PlanOp, type Project,
 } from './core/model'
-import { findQuote } from './core/quote'
-import { focusPath, renderAllDecisions, renderBrief } from './core/render'
-import type { Store } from './store'
+import { findQuote, MIN_QUOTE, SHORT_QUOTE_RECENT } from './core/quote'
+import { focusPath, renderBrief } from './core/render'
+import { ARCHIVE_AT, projectSize, type Store } from './store'
 
 export type ToolName =
   | 'pm_init' | 'pm_plan' | 'pm_focus' | 'pm_decide' | 'pm_ask' | 'pm_answer'
@@ -36,7 +36,8 @@ export const SPECS: Spec[] = [
     description:
       'Change the plan tree, all ops or none. add {title, parent?, intent?, done_when?}; update {id, title?, intent?, ' +
       'done_when?, state?, parent?} (state: todo, doing, review, blocked; done goes through pm_done); drop {id, why?}; ' +
-      'goal {goal}. Plan changes follow the human: propose them, then record what was agreed.',
+      'goal {goal}, which also needs quote: the human\'s words that changed it. Plan changes follow the human: ' +
+      'propose them, then record what was agreed.',
     inputSchema: obj({
       ops: {
         type: 'array',
@@ -51,6 +52,7 @@ export const SPECS: Spec[] = [
           required: ['op'],
         },
       },
+      quote: str,
     }, ['ops']),
   },
   {
@@ -84,9 +86,10 @@ export const SPECS: Spec[] = [
   {
     name: 'pm_note',
     description:
-      'Append one line to the session\'s notes. permanent: design facts that stay true. temporary: what is in flight. ' +
-      'Your own findings and conclusions go here, not in pm_decide.',
-    inputSchema: obj({ section: { enum: ['permanent', 'temporary'] }, text: str }, ['section', 'text']),
+      'Add a line to the session\'s notes (op add, the default), or remove the one line containing text (op remove). ' +
+      'permanent: design facts that stay true. temporary: what is in flight. Your own findings and conclusions go ' +
+      'here, not in pm_decide. Remove lines that no longer hold.',
+    inputSchema: obj({ op: { enum: ['add', 'remove'] }, section: { enum: ['permanent', 'temporary'] }, text: str }, ['section', 'text']),
   },
   {
     name: 'pm_log',
@@ -103,22 +106,33 @@ export const SPECS: Spec[] = [
   {
     name: 'pm_status',
     description:
-      'The full picture: goal, plan tree, focus stack, decisions in force, open questions, temporary notes, recent ' +
-      'log. all: true lists every decision. Use it when the per-turn [pm] lines are not enough.',
+      'The full picture: goal, focus, decisions in force, open questions, notes, plan tree, recent log. all: true ' +
+      'adds the history: replaced decisions, settled questions, archived nodes, every temporary note. ' +
+      'Use it when the per-turn [pm] lines are not enough.',
     inputSchema: obj({ all: { type: 'boolean' }, log: { type: 'number' } }),
   },
 ]
 
-export type ToolContext = { store: Store; now: string; onChange?: (project: Project) => unknown }
+export type ToolContext = {
+  store: Store
+  now: string
+  onChange?: (project: Project) => unknown
+  /** Agent id → node of the workers out, for pm_status. */
+  workers?: Record<string, string>
+}
 
 type Input = Record<string, any>
 
 const needQuote = async (store: Store, quote: unknown): Promise<string> => {
   if (typeof quote !== 'string' || !quote.trim()) throw new PmError('quote is required: the human\'s own words, verbatim')
-  if (!findQuote(quote, await store.prompts())) {
+  const prompts = await store.prompts()
+  if (!findQuote(quote, prompts)) {
     throw new PmError(
-      'quote not found in anything the human typed in this session. Copy their words exactly; ' +
-      'if this is your own conclusion, use pm_note; if the human decided outside the session, ask them to type it.',
+      `quote not found in the ${prompts.length} prompts the human typed in this session. Copy their words ` +
+        `exactly; a quote under ${MIN_QUOTE} letters counts only as a whole prompt among the last ` +
+        `${SHORT_QUOTE_RECENT} ("ok" alone), so quote more of what they said. [pm] lines, worker reports and ` +
+        'notifications are not the human. If this is your own conclusion, use pm_note; if the human decided ' +
+        'outside the session, ask them to type it.',
     )
   }
   return quote.trim()
@@ -142,10 +156,14 @@ export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): P
   let log: { kind: string; text: string; node?: string } | undefined
   switch (name) {
     case 'pm_plan': {
-      const { plan, added } = applyPlanOps(before.plan, input.ops as PlanOp[], now)
+      const ops = parseOps(input.ops)
+      // The goal is the human's mandate: changing it takes their words, and the old one is logged.
+      if (ops.some(o => o?.op === 'goal')) await needQuote(store, input.quote)
+      const { plan, added } = applyPlanOps(before.plan, ops, now)
       after = { ...before, plan }
       reply = `Plan updated.${added.length ? ` Added ${added.join(', ')}.` : ''}`
-      log = { kind: 'plan', text: (input.ops as PlanOp[]).map(o => JSON.stringify(o)).join(' ') }
+      const goal = plan.goal !== before.plan.goal ? ` goal was: ${before.plan.goal}` : ''
+      log = { kind: 'plan', text: `${ops.map(o => JSON.stringify(o)).join(' ')}${goal}` }
       break
     }
     case 'pm_focus': {
@@ -181,8 +199,13 @@ export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): P
     case 'pm_note': {
       const section = input.section === 'permanent' ? 'permanent' : input.section === 'temporary' ? 'temporary' : undefined
       if (!section) throw new PmError('section must be permanent or temporary')
-      after = { ...before, notes: appendNote(before.notes, section, String(input.text ?? '')) }
-      reply = 'Noted.'
+      if (input.op === 'remove') {
+        after = { ...before, notes: removeNote(before.notes, section, String(input.text ?? '')) }
+        reply = 'Removed.'
+      } else {
+        after = { ...before, notes: appendNote(before.notes, section, String(input.text ?? '')) }
+        reply = 'Noted.'
+      }
       break
     }
     case 'pm_log': {
@@ -203,16 +226,52 @@ export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): P
     }
     case 'pm_status': {
       const recent = await store.readLog(typeof input.log === 'number' ? Math.max(0, Math.min(50, input.log)) : 8)
-      const parts = [renderBrief(before)]
-      if (input.all === true) parts.push('', 'All decisions in force:', renderAllDecisions(before))
+      const parts = [renderBrief(before, ctx.workers)]
+      if (input.all === true) parts.push(...(await history(store, before)))
       if (recent.length) parts.push('', 'Recent log:', ...recent.map(l => `- ${l.at.slice(0, 16)} ${l.kind}${l.node ? ` ${l.node}` : ''}: ${l.text}`))
       return parts.join('\n')
     }
     default:
       throw new PmError(`unknown tool ${name}`)
   }
+  // Settled work leaves the plan once the books grow, so the limit counts what is live.
+  if (after !== before && projectSize(after) > ARCHIVE_AT) {
+    const r = archiveSettled(after)
+    if (r.archived.length) {
+      await store.archive(r.archived)
+      after = r.project
+      reply += ` (${r.archived.length} settled nodes moved to the archive to keep the books small)`
+    }
+  }
   await store.save(before, after)
   if (log) await store.log({ at: now, ...log })
   if (after !== before) await ctx.onChange?.(after)
   return name === 'pm_focus' || name === 'pm_plan' ? `${reply}\nNow: ${focusPath(after)}` : reply
+}
+
+/** A model sometimes sends the ops list as a JSON string. */
+const parseOps = (ops: unknown): PlanOp[] => {
+  if (typeof ops === 'string') {
+    try {
+      return JSON.parse(ops) as PlanOp[]
+    } catch {
+      throw new PmError('ops must be a list of op objects')
+    }
+  }
+  return ops as PlanOp[]
+}
+
+/** pm_status all: what the brief leaves out. */
+const history = async (store: Store, p: Project): Promise<string[]> => {
+  const out: string[] = []
+  const replaced = new Set(p.decisions.map(d => d.supersedes).filter(Boolean))
+  const old = p.decisions.filter(d => replaced.has(d.id))
+  if (old.length) out.push('', 'Replaced decisions:', ...old.map(d => `- ${d.id}: ${d.text}`))
+  const settled = p.questions.filter(q => q.status !== 'open')
+  if (settled.length) out.push('', 'Settled questions:', ...settled.map(q => `- ${q.id} (${q.status}): ${q.text}${q.answer ? ` → ${q.answer}` : ''}`))
+  const archived = await store.archived()
+  if (archived.length) out.push('', `Archived nodes (${archived.length}):`, ...archived.map(n => `- ${n.id} [${n.state}] ${n.title}${n.evidence ? ` — ${n.evidence}` : ''}`))
+  const temp = noteSection(p.notes, 'temporary')
+  if (temp) out.push('', 'All temporary notes:', temp)
+  return out
 }

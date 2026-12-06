@@ -29,10 +29,12 @@ function engine(on: any) {
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('prompt.submit', (_: any, e: any) => ({ text: e.text, context: e.context }))
   // Beneath the plugin: what reached the engine, and its answers.
-  const seen = { agentPrompt: '' }
-  on('tool.call', (_: any, e: any) => {
-    if (e.tool === 'Agent') seen.agentPrompt = e.prompt
-    return { result: e.tool === 'Agent' ? { agentId: 'a1', status: 'async_launched' } : {} }
+  const seen = { agentPrompt: '', spawns: 0 }
+  on('tool.call', () => ({ result: {} }))
+  on('agent.spawn', (_: any, e: any) => {
+    seen.agentPrompt = e.prompt
+    seen.spawns += 1
+    return { model: 'haiku', agentId: `a${seen.spawns}` }
   })
   on('session.compact', () => ({ messages: [{ role: 'user', text: 'summary', toolUses: [] }] }))
   on('agent.report', (_: any, e: any) => ({ text: e.text }))
@@ -48,6 +50,11 @@ function engine(on: any) {
   return { tools, commands, seen }
 }
 
+const PLUGIN = { kind: 'plugin', name: 'pm-runtime' }
+const spawn = ($: any, prompt: string, subagentType = 'pm-runtime:worker') =>
+  $.agent.spawn({ tool_use_id: 'tu1', prompt, description: 'tune ranking', subagentType, provider: PLUGIN, parentModel: 'opus' } as any)
+const report = ($: any, agentId: string, status: string, text: string, subagentType = 'pm-runtime:worker') =>
+  $.agent.report({ agentId, subagentType, provider: PLUGIN, status, text } as any)
 const start = ($: any) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
 const call = ($: any, name: string, input: Record<string, unknown>) => $.tool.run({ tool: T(name), ...input })
 const say = ($: any, text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
@@ -105,15 +112,20 @@ test('a worker dispatch keeps the PM\'s prompt and appends <pm-context>; its rep
   const disk = await seeded($, on)
   await say($, 'p95 budget is 50ms, final')
   await call($, 'pm_decide', { text: 'p95 budget is 50ms', quote: 'p95 budget is 50ms', node: 'n1' })
-  await $.tool.call({ tool: 'Agent', description: 'tune ranking', prompt: 'Profile the ranker and cut p95. Try caching first.', subagent_type: 'pm-runtime:worker' } as any)
+  await spawn($, 'Profile the ranker and cut p95. Try caching first.')
   const seen = disk.seen.agentPrompt
   expect(seen.startsWith('Profile the ranker and cut p95. Try caching first.')).toBe(true)
   expect(seen).toContain('<pm-context>')
   expect(seen).toContain('Node n2: ranking')
   expect(seen).toContain('D1 (n1): p95 budget is 50ms')
-  await $.agent.report({ agentId: 'a1', subagentType: 'pm-runtime:worker', provider: { kind: 'plugin', name: 'pm-runtime' }, status: 'completed', text: 'p95 now 41ms; commit abc123' } as any)
+  expect((await kept($, 'runtime')).dispatches).toEqual({ a1: 'n2' })
+  const out = await say($, 'how is it going?')
+  expect(out.context?.join('\n')).toContain('workers out: 1')
+  await report($, 'a1', 'completed', 'p95 now 41ms; commit abc123')
   expect((await kept($, 'project')).plan.nodes.find((n: any) => n.id === 'n2').state).toBe('review')
   expect(JSON.stringify(await kept($, 'log'))).toContain('p95 now 41ms')
+  expect((await kept($, 'runtime')).dispatches).toEqual({})
+  expect((await say($, 'and?')).context?.join('\n')).toContain('review waiting: n2')
 })
 
 test('a compaction ends with the brief', async ($, on) => {
@@ -122,6 +134,65 @@ test('a compaction ends with the brief', async ($, on) => {
   const last = (r as any).messages.at(-1)
   expect(last.text).toContain('<pm-brief>')
   expect(last.text).toContain('Search API › ranking')
+  expect((await kept($, 'runtime')).compaction_briefs).toBe(1)
+  // The brief went with the compaction: the next prompt carries only the pin.
+  expect((await say($, 'go on')).context?.join('\n')).not.toContain('<pm-brief>')
+})
+
+test('the compaction brief ends with the recent log and the human\'s last prompt', async ($, on) => {
+  await seeded($, on)
+  await say($, 'keep the API stable, we have users')
+  await call($, 'pm_log', { text: 'profiled the ranker' })
+  const r = await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'x', toolUses: [] }] } as any)
+  const text = (r as any).messages.at(-1).text
+  expect(text).toContain('profiled the ranker')
+  expect(text).toContain("The human's last prompt")
+  expect(text).toContain('keep the API stable')
+})
+
+test('a worker that compacts gets its node\'s facts again', async ($, on) => {
+  await seeded($, on)
+  await spawn($, 'Profile the ranker.')
+  const r = await $.session.compact({ trigger: 'auto', agentId: 'a1', messages: [{ role: 'user', text: 'x', toolUses: [] }] } as any)
+  const text = (r as any).messages.at(-1).text
+  expect(text).toContain('<pm-context>')
+  expect(text).toContain('Node n2: ranking')
+  const other = await $.session.compact({ trigger: 'auto', agentId: 'zz', messages: [{ role: 'user', text: 'x', toolUses: [] }] } as any)
+  expect(JSON.stringify(other)).not.toContain('pm-context')
+})
+
+test('a report from an agent the runtime did not dispatch moves no node; a failed one is flagged', async ($, on) => {
+  await seeded($, on)
+  await report($, 'stranger', 'completed', 'did something')
+  expect((await kept($, 'project')).plan.nodes.find((n: any) => n.id === 'n2').state).toBe('doing')
+  expect(JSON.stringify(await kept($, 'log'))).toContain('node unknown')
+  await spawn($, 'Profile the ranker.')
+  await report($, 'a1', 'failed', 'ran out of budget')
+  expect((await kept($, 'project')).plan.nodes.find((n: any) => n.id === 'n2').state).toBe('doing')
+  expect((await say($, 'status?')).context?.join('\n')).toContain('worker a1 on n2 failed')
+})
+
+test('a subagent calling a pm tool is refused, and the books are unchanged', async ($, on) => {
+  await seeded($, on)
+  const r = await $.tool.run({ tool: T('pm_plan'), agentId: 'a1', ops: [{ op: 'add', title: 'sneaky' }] } as any)
+  expect(JSON.stringify(r)).toContain('belong to the PM session')
+  expect((await kept($, 'project')).plan.nodes.length).toBe(2)
+})
+
+test('the prompt that set the goal, typed before pm_init, can be quoted', async ($, on) => {
+  engine(on)
+  await start($)
+  await say($, '我们做搜索，排序用 BM25，不要向量检索')
+  await call($, 'pm_init', { goal: 'Ship search' })
+  const ok = await call($, 'pm_decide', { text: 'BM25, no vector search', quote: '排序用 BM25，不要向量检索' })
+  expect(JSON.stringify(ok)).toContain('Recorded D1')
+})
+
+test('a session started again with books offers every tool again', async ($, on) => {
+  const disk = await seeded($, on)
+  const before = disk.tools.filter(t => t === 'pm_plan').length
+  await start($)
+  expect(disk.tools.filter(t => t === 'pm_plan').length).toBe(before + 1)
 })
 
 test('a turn that edited files without a pm_log is nudged on the next prompt', async ($, on) => {
@@ -129,9 +200,17 @@ test('a turn that edited files without a pm_log is nudged on the next prompt', a
   await say($, 'go')
   await $.turn.start({ turnId: 't1' } as any)
   await $.tool.call({ tool: 'Edit', file_path: `${ROOT}/src/a.ts`, old_string: 'a', new_string: 'b' } as any)
+  for (let i = 0; i < 8; i += 1) await $.tool.call({ tool: 'Bash', command: 'npm test' } as any)
   await $.turn.complete({ turnId: 't1', answer: 'edited', reason: 'end' } as any)
   const next = await say($, 'and now?')
+  // Both nudges arrive; neither is dropped.
   expect(next.context?.join('\n')).toContain('without a pm_log')
+  expect(next.context?.join('\n')).toContain('9 edits and commands')
+  await $.turn.start({ turnId: 't2' } as any)
+  for (let i = 0; i < 20; i += 1) await $.tool.call({ tool: 'Read', file_path: `${ROOT}/a` } as any)
+  await call($, 'pm_log', { text: 'read around' })
+  await $.turn.complete({ turnId: 't2', answer: 'read', reason: 'end' } as any)
+  expect((await say($, 'ok')).context?.join('\n')).not.toContain('edits and commands')
 })
 
 const PRESENTATION = { isFullscreen: false, columns: 100 }
@@ -160,6 +239,8 @@ test('/pm prints the brief, records a human decision without a quote, and answer
   expect((await kept($, 'project')).questions[0].answer).toBe('the nightly one')
   const doctor = await pm($, 'doctor')
   expect(doctor.text).toContain('plan in this session: yes')
+  expect(doctor.text).toContain('compactions: 0')
+  expect((await pm($, 'answer Q9 nope')).text).toContain('Q9 is not an open question')
 })
 
 test('the band shows the focus path and the pane the plan, on every surface', async ($, on) => {

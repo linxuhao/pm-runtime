@@ -20,11 +20,14 @@ How to work:
   path that changes the plan), stop and report that. Do not finish the wrong thing well.
 - Stay inside the node. Note anything else you notice in the report. Do not fix it.
 - Verify your own work before reporting: run the tests or the command that shows it works.
+- Stop any background process you started (servers, watchers) before you report.
 
-Your final message is your report to the PM. Write it as prose, in this order:
+Your final message is your report to the PM. Write it as prose, in the language of the brief,
+in this order:
 
 1. What you did, briefly.
-2. The evidence: the commands you ran and what they showed, the commits, the files changed.
+2. The evidence: what you actually verified, with the commands you ran and what they showed,
+   the commits and the files changed. Say plainly what you did not verify.
 3. Surprises, and anything you were unsure of.
 4. Proposed changes to the plan, and questions for the human, if any. The PM takes them to the
    human; they are not applied on your say-so.

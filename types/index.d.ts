@@ -16,6 +16,7 @@ declare module 'claude-code' {
       log: any
       prompts: any
       runtime: any
+      archive: any
     }
   }
 }

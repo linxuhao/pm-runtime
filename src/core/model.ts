@@ -18,7 +18,14 @@ export type PlanNode = {
   updated_at: string
 }
 
-export type Plan = { version: 1; goal: string; nodes: PlanNode[]; seq: number }
+export type Plan = {
+  version: 1
+  goal: string
+  nodes: PlanNode[]
+  seq: number
+  /** How many settled nodes were moved out to the archive to keep the books small. */
+  archived?: number
+}
 
 export type FocusFrame = { node: string; why?: string; pushed_at: string }
 
@@ -68,7 +75,14 @@ export const emptyProject = (goal: string): Project => ({
 })
 
 export const nodeById = (plan: Plan, id: string): PlanNode =>
-  plan.nodes.find(n => n.id === id) ?? fail(`no node ${id}`)
+  plan.nodes.find(n => n.id === id) ?? fail(`no node ${id}. ${knownIds(plan)}`)
+
+/** For a refusal: the ids the model can use instead. */
+const knownIds = (plan: Plan): string => {
+  const open = plan.nodes.filter(isOpen).map(n => n.id)
+  if (!open.length) return plan.nodes.length ? 'Every node is settled.' : 'The plan has no nodes yet.'
+  return `Open nodes: ${open.slice(0, 20).join(', ')}${open.length > 20 ? ` (+${open.length - 20})` : ''}.`
+}
 
 export const children = (plan: Plan, id: string | null): PlanNode[] =>
   plan.nodes.filter(n => n.parent === id)
@@ -83,7 +97,9 @@ export const pathOf = (plan: Plan, id: string): PlanNode[] => {
   return path
 }
 
-const isOpen = (n: PlanNode) => n.state !== 'done' && n.state !== 'dropped'
+function isOpen(n: PlanNode): boolean {
+  return n.state !== 'done' && n.state !== 'dropped'
+}
 
 // ---- plan ops ---------------------------------------------------------------
 
@@ -173,6 +189,27 @@ export const markDone = (plan: Plan, id: string, evidence: string, now: string):
   node.state = 'done'
   node.updated_at = now
   return next
+}
+
+/**
+ * Moves every settled subtree that the focus stack does not touch out of the plan. The
+ * size limit counts what is kept, so finished work must leave or nothing new fits.
+ */
+export const archiveSettled = (project: Project): { project: Project; archived: PlanNode[] } => {
+  const onStack = new Set(project.focus.map(f => f.node))
+  const memo = new Map<string, boolean>()
+  const quiet = (n: PlanNode): boolean => {
+    const seen = memo.get(n.id)
+    if (seen !== undefined) return seen
+    const ok = !isOpen(n) && !onStack.has(n.id) && children(project.plan, n.id).every(quiet)
+    memo.set(n.id, ok)
+    return ok
+  }
+  const archived = project.plan.nodes.filter(quiet)
+  if (!archived.length) return { project, archived }
+  const gone = new Set(archived.map(n => n.id))
+  const plan = { ...project.plan, nodes: project.plan.nodes.filter(n => !gone.has(n.id)), archived: (project.plan.archived ?? 0) + archived.length }
+  return { project: { ...project, plan }, archived }
 }
 
 // ---- focus stack --------------------------------------------------------------
@@ -291,6 +328,20 @@ export const appendNote = (notes: string, section: 'permanent' | 'temporary', li
   while (end > start + 1 && lines[end - 1]!.trim() === '') end -= 1
   lines.splice(end, 0, entry)
   return lines.join('\n').replace(/\n*$/, '\n')
+}
+
+/** Removes the one line of a section that contains `match`. */
+export const removeNote = (notes: string, section: 'permanent' | 'temporary', match: string): string => {
+  const m = text(match, 'match')
+  const heading = section === 'permanent' ? '## Permanent' : '## Temporary'
+  const lines = notes.split('\n')
+  const start = lines.findIndex(l => l.trim() === heading)
+  let end = lines.findIndex((l, i) => i > start && /^## /.test(l))
+  if (end === -1) end = lines.length
+  const hits = start === -1 ? [] : lines.map((l, i) => i).filter(i => i > start && i < end && lines[i]!.startsWith('- ') && lines[i]!.includes(m))
+  if (hits.length !== 1) fail(`${hits.length} ${section} note lines contain that text; give text that matches exactly one`)
+  lines.splice(hits[0]!, 1)
+  return lines.join('\n')
 }
 
 export const noteSection = (notes: string, section: 'permanent' | 'temporary'): string => {

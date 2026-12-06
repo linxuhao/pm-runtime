@@ -9,12 +9,24 @@ export const fold = (s: string): string =>
     .replace(/[‘’“”"'`「」『』]/g, '')
     .replace(/[\s\p{P}]+/gu, '')
 
-export const MIN_QUOTE = 2
+/**
+ * A quote shorter than this (folded) is found only as a whole prompt: "ok" must not match
+ * "token", nor "可以" the question "这样可以吗？".
+ */
+export const MIN_QUOTE = 6
+/** A whole-prompt quote ("同意", "yes") counts only from this many recent prompts. */
+export const SHORT_QUOTE_RECENT = 10
 
 /** The prompt the quote comes from, or undefined. */
 export const findQuote = (quote: string, prompts: readonly string[]): string | undefined => {
   const q = fold(quote)
-  if (q.length < MIN_QUOTE) return undefined
+  if (!q) return undefined
+  if (q.length < MIN_QUOTE) {
+    for (let i = prompts.length - 1; i >= Math.max(0, prompts.length - SHORT_QUOTE_RECENT); i -= 1) {
+      if (fold(prompts[i]!) === q) return prompts[i]
+    }
+    return undefined
+  }
   for (let i = prompts.length - 1; i >= 0; i -= 1) if (fold(prompts[i]!).includes(q)) return prompts[i]
   return undefined
 }

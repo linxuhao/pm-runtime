@@ -3,9 +3,9 @@
 // a fork and a compaction carry them, a rewind puts back what stood then, and /clear starts
 // without them. Two sessions on one repository never share or race on them.
 
-import { PmError, type Decision, type LogEntry, type Project } from './core/model'
+import { PmError, type Decision, type LogEntry, type PlanNode, type Project } from './core/model'
 
-export type Key = 'project' | 'decisions' | 'log' | 'prompts' | 'runtime'
+export type Key = 'project' | 'decisions' | 'log' | 'prompts' | 'runtime' | 'archive'
 
 export interface Backend {
   get(key: Key): Promise<unknown>
@@ -16,19 +16,34 @@ export interface Backend {
 export const VALUE_MAX = 90_000
 export const LOG_KEPT = 200
 export const LOG_TEXT = 400
-export const PROMPT_TEXT = 4_000
+/** A long paste keeps its head and its tail; a decision is usually typed at one end. */
+export const PROMPT_HEAD = 8_000
+export const PROMPT_TAIL = 4_000
+/** Past this size, settled work leaves the plan for the archive. */
+export const ARCHIVE_AT = 60_000
 
 /** Counters the hooks keep between turns. */
 export type Runtime = {
   turns: number
   last_log_turn: number
-  /** Agent id → the node it was dispatched for. */
+  /** Agent id → the node it was dispatched for, until the agent reports. */
   dispatches: Record<string, string>
+  /** Compactions of the main conversation seen, and briefs appended to them. */
+  compactions: number
+  compaction_briefs: number
 }
+
+const freshRuntime = (): Runtime => ({ turns: 0, last_log_turn: 0, dispatches: {}, compactions: 0, compaction_briefs: 0 })
 
 type Saved = Omit<Project, 'decisions'>
 
 const size = (v: unknown) => JSON.stringify(v).length
+
+/** The size the limit counts: the project without its decisions, which are kept apart. */
+export const projectSize = ({ decisions: _d, ...rest }: Project): number => size(rest)
+
+const keepEnds = (text: string): string =>
+  text.length <= PROMPT_HEAD + PROMPT_TAIL ? text : `${text.slice(0, PROMPT_HEAD)}\n[…]\n${text.slice(-PROMPT_TAIL)}`
 
 /** Keeps the newest entries whose JSON together stays under the budget. */
 const newestWithin = <T>(items: readonly T[], budget: number): T[] => {
@@ -65,9 +80,14 @@ export class Store {
     const { decisions, ...rest } = after
     if (before && decisions.length < before.decisions.length) throw new PmError('decisions are append-only')
     if (size(rest) > VALUE_MAX) {
-      throw new PmError('the plan and notes have grown past what a session keeps: drop settled nodes or trim the temporary notes')
+      throw new PmError(
+        'the plan and notes have grown past what a session keeps, even with settled work archived. Remove ' +
+          'note lines that no longer hold (pm_note remove), or drop nodes that will not be done.',
+      )
     }
-    if (size(decisions) > VALUE_MAX) throw new PmError('too many decisions for one session: supersede or consolidate old ones')
+    if (size(decisions) > VALUE_MAX) {
+      throw new PmError(`the decision log is full for this session (${decisions.length} decisions): tell the human; nothing more can be recorded here`)
+    }
     const { decisions: _d, ...was } = before ?? { decisions: [] }
     if (!before || size(was) !== size(rest) || JSON.stringify(was) !== JSON.stringify(rest)) await this.backend.set('project', rest)
     if (!before || decisions.length !== before.decisions.length) await this.backend.set('decisions', decisions)
@@ -76,7 +96,17 @@ export class Store {
   async init(project: Project): Promise<void> {
     await this.save(undefined, project)
     await this.backend.set('log', [])
-    await this.backend.set('runtime', { turns: 0, last_log_turn: 0, dispatches: {} } satisfies Runtime)
+    await this.backend.set('runtime', freshRuntime())
+  }
+
+  /** Keeps settled nodes that left the plan; the oldest go first when the archive is full. */
+  async archive(nodes: readonly PlanNode[]): Promise<void> {
+    const kept = ((await this.backend.get('archive')) as PlanNode[] | null | undefined) ?? []
+    await this.backend.set('archive', newestWithin([...kept, ...nodes], VALUE_MAX))
+  }
+
+  async archived(): Promise<PlanNode[]> {
+    return ((await this.backend.get('archive')) as PlanNode[] | null | undefined) ?? []
   }
 
   async log(entry: LogEntry): Promise<void> {
@@ -92,17 +122,20 @@ export class Store {
   /** The human's own prompts, kept only to check the quote of a decision. */
   async rememberPrompt(text: string, at: string): Promise<void> {
     const prompts = ((await this.backend.get('prompts')) as { at: string; text: string }[] | null | undefined) ?? []
-    await this.backend.set('prompts', newestWithin([...prompts, { at, text: text.slice(0, PROMPT_TEXT) }], VALUE_MAX))
+    await this.backend.set('prompts', newestWithin([...prompts, { at, text: keepEnds(text) }], VALUE_MAX))
   }
 
   async prompts(): Promise<string[]> {
-    return (((await this.backend.get('prompts')) as { text: string }[] | null | undefined) ?? []).map(p => p.text)
+    return (await this.promptRecords()).map(p => p.text)
+  }
+
+  async promptRecords(): Promise<{ at: string; text: string }[]> {
+    return ((await this.backend.get('prompts')) as { at: string; text: string }[] | null | undefined) ?? []
   }
 
   async runtime(): Promise<Runtime> {
-    const fresh: Runtime = { turns: 0, last_log_turn: 0, dispatches: {} }
     const r = (await this.backend.get('runtime')) as Partial<Runtime> | null | undefined
-    return { ...fresh, ...(r ?? {}) }
+    return { ...freshRuntime(), ...(r ?? {}) }
   }
 
   async saveRuntime(r: Runtime): Promise<void> {

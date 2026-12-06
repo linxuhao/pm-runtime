@@ -98,7 +98,7 @@ Options, set in the config menu or under `pluginConfigs` in settings:
 
 | Option | Default | |
 |---|---|---|
-| `timezone` | the zone of the machine Claude Code runs on | your IANA zone, such as `Asia/Shanghai` or `Europe/Paris`. Set it when Claude Code runs on a server or in a container |
+| `timezone` | the zone of the machine Claude Code runs on | your IANA zone, such as `Asia/Shanghai` or `Europe/Paris`. Set it when Claude Code runs somewhere else than where you sit: the desktop app over SSH, a server, a container. The plugin runs where Claude Code runs, and cannot see your device's zone |
 | `timestamps` | `true` | the `[time]` lines and the rule to begin each reply with them |
 | `dispatch_nudge_calls` | 8 | tool calls in one main-session turn before the dispatch suggestion |
 

@@ -116,7 +116,7 @@ reads anything outside the session. When there is no plan, only the `[time]` lin
 | `prompt.compose` | main session only: adds two static system-prompt sections, the time rule (when `timestamps` is on) and, with a plan, the PM method | appends sections; never rewrites the existing ones |
 | `prompt.submit` | keeps your prompt (to check decision quotes) | appends to the prompt's context: the `[time]` line, and with a plan the `[pm]` lines, or the full brief at the start of a session. Your text is unchanged |
 | `session.compact` | after a compaction, re-adds what it dropped | appends one message: the brief, the last log lines and your last prompt (for a worker: its node's facts) |
-| `tool.run` | runs the `pm_*` tools; refuses them to subagents | a `pm_end` proposal ends the turn, so Claude waits for you |
+| `tool.run` | one hook per `pm_*` tool, each naming its own tool: runs it; refuses it to subagents. It answers no other tool's call | a `pm_end` proposal ends the turn, so Claude waits for you |
 | `tool.offer` | hides the `pm_*` tools from subagents | which tools a subagent is offered |
 | `tool.call` | main session: counts edits and commands for the end-of-turn nudges | Bash, Read, Edit, Write, Grep, Glob, Agent and `pm_*` results get a newer `[time]` line, at most once a minute. The result itself is unchanged |
 | `agent.spawn` | `pm-runtime:worker` and `pm-runtime:reviewer` only: remembers which node the agent serves | appends a `<pm-context>` block (node, decisions in force, open questions) to the brief Claude wrote. Other agents are untouched |

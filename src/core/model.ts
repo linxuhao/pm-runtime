@@ -137,7 +137,7 @@ export const applyPlanOps = (plan: Plan, ops: readonly PlanOp[], now: string): {
         if (parent !== null) nodeById(next, parent)
         next.seq += 1
         const node: PlanNode = {
-          id: `n${next.seq}`,
+          id: 'n' + next.seq,
           title: text(op.title, 'title'),
           parent,
           state: op.state === undefined ? 'todo' : state(op.state),
@@ -180,7 +180,7 @@ export const applyPlanOps = (plan: Plan, ops: readonly PlanOp[], now: string): {
         break
       }
       default:
-        fail(`unknown op ${JSON.stringify((op as { op?: unknown })?.op)}; use add, update, drop or goal`)
+        fail(`${JSON.stringify((op as { op?: unknown })?.op)} is not one of add, update, drop or goal`)
     }
   }
   return { plan: next, added }
@@ -289,7 +289,7 @@ export const addDecision = (
 ): Decision => {
   if (input.node) nodeById(project.plan, input.node)
   if (input.supersedes && !project.decisions.some(d => d.id === input.supersedes)) fail(`no decision ${input.supersedes}`)
-  const d: Decision = { id: `D${project.decisions.length + 1}`, at: now, text: text(input.text, 'text'), by: 'human' }
+  const d: Decision = { id: 'D' + (project.decisions.length + 1), at: now, text: text(input.text, 'text'), by: 'human' }
   if (input.quote) d.quote = input.quote
   if (input.node) d.node = input.node
   if (input.supersedes) d.supersedes = input.supersedes
@@ -298,7 +298,7 @@ export const addDecision = (
 
 export const addQuestion = (project: Project, input: { text: string; node?: string }, now: string): Question => {
   if (input.node) nodeById(project.plan, input.node)
-  const q: Question = { id: `Q${project.questions.length + 1}`, text: text(input.text, 'text'), status: 'open', asked_at: now }
+  const q: Question = { id: 'Q' + (project.questions.length + 1), text: text(input.text, 'text'), status: 'open', asked_at: now }
   if (input.node) q.node = input.node
   return q
 }

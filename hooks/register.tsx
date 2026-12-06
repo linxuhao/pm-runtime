@@ -8,6 +8,8 @@ import { formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/core/t
 import { METHOD, TIME_RULE } from '../src/method'
 import { Store, type Key } from '../src/store'
 import { INIT_SPEC, runTool, SPECS, type ToolName } from '../src/tools'
+
+const specOf = (name: ToolName) => SPECS.find(spec => spec.name === name)!
 import { PANE_ID, toView, type View } from '../src/view'
 
 const WORKER = 'pm-runtime:worker'
@@ -163,10 +165,61 @@ async function drawPane($: any, ui: any) {
 
 async function registerTools($: any) {
   if (S.toolsRegistered) return
-  for (const spec of SPECS) {
-    await $.tool.register({ ...spec, isDeferred: false, ...(spec.name === 'pm_status' ? { isReadOnly: true } : {}) })
-  }
+  await $.tool.register({ name: 'pm_plan', description: specOf('pm_plan').description, inputSchema: specOf('pm_plan').inputSchema, isDeferred: false })
+  await $.tool.register({ name: 'pm_focus', description: specOf('pm_focus').description, inputSchema: specOf('pm_focus').inputSchema, isDeferred: false })
+  await $.tool.register({ name: 'pm_decide', description: specOf('pm_decide').description, inputSchema: specOf('pm_decide').inputSchema, isDeferred: false })
+  await $.tool.register({ name: 'pm_ask', description: specOf('pm_ask').description, inputSchema: specOf('pm_ask').inputSchema, isDeferred: false })
+  await $.tool.register({ name: 'pm_answer', description: specOf('pm_answer').description, inputSchema: specOf('pm_answer').inputSchema, isDeferred: false })
+  await $.tool.register({ name: 'pm_note', description: specOf('pm_note').description, inputSchema: specOf('pm_note').inputSchema, isDeferred: false })
+  await $.tool.register({ name: 'pm_log', description: specOf('pm_log').description, inputSchema: specOf('pm_log').inputSchema, isDeferred: false })
+  await $.tool.register({ name: 'pm_done', description: specOf('pm_done').description, inputSchema: specOf('pm_done').inputSchema, isDeferred: false })
+  await $.tool.register({ name: 'pm_status', description: specOf('pm_status').description, inputSchema: specOf('pm_status').inputSchema, isDeferred: false, isReadOnly: true })
+  await $.tool.register({ name: 'pm_end', description: specOf('pm_end').description, inputSchema: specOf('pm_end').inputSchema, isDeferred: false })
   S.toolsRegistered = true
+}
+
+/** Serves this mod's own pm_* tools. Each is registered by name in this file, and its
+ * tool.run hook names it literally, so it answers no other tool's call. */
+async function runPm($: any, call: any, name: ToolName) {
+  // The books are the PM's. A subagent is not offered these tools; this refuses one that calls anyway.
+  if (call.agentId) {
+    return { deny: 'the pm_* tools belong to the PM session; put what you found, and any proposal, in your report' }
+  }
+  count(`tool:${name}`)
+  const s = await ensure($)
+  const input = toolInput(call)
+  try {
+    const text = await serial(async () => {
+      const out = await runTool(name, input, {
+        store: s,
+        now: now(),
+        onChange: project => publish($, project),
+        workers: name === 'pm_status' ? (await s.runtime()).dispatches : undefined,
+      })
+      // The prompts typed before the plan began can be quoted too, the goal's among them.
+      if (name === 'pm_init') {
+        for (const p of S.early.splice(0)) await s.rememberPrompt(p.text, p.at)
+        // Nudges about an ended plan's turns are not the new plan's.
+        S.nudges.length = 0
+      }
+      if (name === 'pm_log' || name === 'pm_done') {
+        const rt = await s.runtime()
+        await s.saveRuntime({ ...rt, last_log_turn: rt.turns })
+      }
+      return out
+    })
+    if (name === 'pm_init') {
+      await registerTools($)
+      return { result: `${text}\n\n${METHOD}` }
+    }
+    // A proposal to end waits for the human: the turn ends, and no Stop hook (a /goal's
+    // evaluator) can send the model back to keep going.
+    if (name === 'pm_end' && !input.quote) return { result: text, isEnd: true }
+    return { result: text }
+  } catch (error) {
+    if (error instanceof PmError) return { deny: error.message }
+    throw error
+  }
 }
 
 /** A pm_* call's own arguments, without the keys the engine adds. */
@@ -226,7 +279,7 @@ export const register: Register = (on, options) => {
     S.toolsRegistered = false
     S.early.length = 0
     const s = await ensure($)
-    await $.tool.register({ ...INIT_SPEC, isDeferred: false })
+    await $.tool.register({ name: 'pm_init', description: INIT_SPEC.description, inputSchema: INIT_SPEC.inputSchema, isDeferred: false })
     await $.command.register({
       name: 'pm',
       description: 'pm-runtime: status · open · decide <text> · answer <id> <text> · end [summary] · doctor',
@@ -333,50 +386,18 @@ export const register: Register = (on, options) => {
 
   // ---- tools ---------------------------------------------------------------------
 
-  const TOOL_NAMES = new Set<string>([INIT_SPEC, ...SPECS].map(s => s.name))
-  on('tool.run', { tool: /^mcp__pm-runtime__pm_[a-z]+$/ }, async ($, e, next) => {
-      const name = String(e.tool).replace('mcp__pm-runtime__', '') as ToolName
-      if (!TOOL_NAMES.has(name)) return next(e)
-      // The books are the PM's. A subagent is not offered these tools; this refuses one that calls anyway.
-      if (e.agentId) {
-        return { deny: 'the pm_* tools belong to the PM session; put what you found, and any proposal, in your report' }
-      }
-      count(`tool:${name}`)
-      const s = await ensure($)
-      const input = toolInput(e)
-      try {
-        const text = await serial(async () => {
-          const out = await runTool(name, input, {
-            store: s,
-            now: now(),
-            onChange: project => publish($, project),
-            workers: name === 'pm_status' ? (await s.runtime()).dispatches : undefined,
-          })
-          // The prompts typed before the plan began can be quoted too, the goal's among them.
-          if (name === 'pm_init') {
-            for (const p of S.early.splice(0)) await s.rememberPrompt(p.text, p.at)
-            // Nudges about an ended plan's turns are not the new plan's.
-            S.nudges.length = 0
-          }
-          if (name === 'pm_log' || name === 'pm_done') {
-            const rt = await s.runtime()
-            await s.saveRuntime({ ...rt, last_log_turn: rt.turns })
-          }
-          return out
-        })
-        if (name === 'pm_init') {
-          await registerTools($)
-          return { result: `${text}\n\n${METHOD}` }
-        }
-        // A proposal to end waits for the human: the turn ends, and no Stop hook (a /goal's
-        // evaluator) can send the model back to keep going.
-        if (name === 'pm_end' && !input.quote) return { result: text, isEnd: true }
-        return { result: text }
-      } catch (error) {
-        if (error instanceof PmError) return { deny: error.message }
-        throw error
-      }
-    })
+  // Each tool's hook names it: a hook answers only its own tool, never another's call.
+  on('tool.run', { tool: 'mcp__pm-runtime__pm_init' }, async ($, e) => runPm($, e, 'pm_init'))
+  on('tool.run', { tool: 'mcp__pm-runtime__pm_plan' }, async ($, e) => runPm($, e, 'pm_plan'))
+  on('tool.run', { tool: 'mcp__pm-runtime__pm_focus' }, async ($, e) => runPm($, e, 'pm_focus'))
+  on('tool.run', { tool: 'mcp__pm-runtime__pm_decide' }, async ($, e) => runPm($, e, 'pm_decide'))
+  on('tool.run', { tool: 'mcp__pm-runtime__pm_ask' }, async ($, e) => runPm($, e, 'pm_ask'))
+  on('tool.run', { tool: 'mcp__pm-runtime__pm_answer' }, async ($, e) => runPm($, e, 'pm_answer'))
+  on('tool.run', { tool: 'mcp__pm-runtime__pm_note' }, async ($, e) => runPm($, e, 'pm_note'))
+  on('tool.run', { tool: 'mcp__pm-runtime__pm_log' }, async ($, e) => runPm($, e, 'pm_log'))
+  on('tool.run', { tool: 'mcp__pm-runtime__pm_done' }, async ($, e) => runPm($, e, 'pm_done'))
+  on('tool.run', { tool: 'mcp__pm-runtime__pm_status' }, async ($, e) => runPm($, e, 'pm_status'))
+  on('tool.run', { tool: 'mcp__pm-runtime__pm_end' }, async ($, e) => runPm($, e, 'pm_end'))
 
   // Workers report in prose; the PM keeps the books.
   on('tool.offer', async ($, e, next) => {

@@ -170,7 +170,7 @@ test('a long paste keeps its head and tail, so a decision at either end can be q
 test('the brief shows permanent notes, every decision in force, review waiting and workers out', () => {
   let p: Project = applyFocus(seeded(), { op: 'push', node: 'n2' }, NOW).project
   p = { ...p, notes: appendNote(appendNote(p.notes, 'permanent', 'ranking is BM25 over title+body'), 'temporary', 'bench flaky on CI') }
-  for (let i = 1; i <= 45; i += 1) p.decisions.push({ id: `D${i}`, at: NOW, text: `rule ${i}`, by: 'human' })
+  for (let i = 1; i <= 45; i += 1) p.decisions.push({ id: 'D' + i, at: NOW, text: `rule ${i}`, by: 'human' })
   p.plan.nodes.find(n => n.id === 'n3')!.state = 'review'
   const brief = renderBrief(p, { a7: 'n2' })
   assert.match(brief, /ranking is BM25/)
@@ -195,7 +195,7 @@ test('the brief of a busy session stays within a working budget', () => {
   const ops = []
   for (let i = 0; i < 60; i += 1) ops.push({ op: 'add' as const, title: `task ${i} with a realistic title of some length`, parent: 'n1', done_when: 'tests pass and the human accepts' })
   p = { ...p, plan: applyPlanOps(p.plan, ops, NOW).plan }
-  for (let i = 1; i <= 60; i += 1) p.decisions.push({ id: `D${i}`, at: NOW, text: `a binding rule the human stated, number ${i}, about one line long`, by: 'human' })
+  for (let i = 1; i <= 60; i += 1) p.decisions.push({ id: 'D' + i, at: NOW, text: `a binding rule the human stated, number ${i}, about one line long`, by: 'human' })
   for (let i = 0; i < 20; i += 1) p = { ...p, notes: appendNote(p.notes, 'permanent', `design fact ${i}: something that stays true about the system`) }
   for (let i = 0; i < 80; i += 1) p = { ...p, notes: appendNote(p.notes, 'temporary', `in flight ${i}`) }
   const brief = renderBrief(p)

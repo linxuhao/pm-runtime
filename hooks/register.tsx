@@ -122,12 +122,12 @@ async function publish($: any, project: Project | undefined) {
   await update($, viewAtom, () => view)
 }
 
-/** One line above the prompt: the focus path and a button that opens the pane. */
-async function drawBand($: any, e: any, next: any) {
+/** One line above the prompt: the focus path and a button that opens the pane; none without a plan. */
+async function drawBand($: any, props: any, ui: any) {
   const v: View | null = await read($, viewAtom)
-  if (!v || e.props?.hasSurvey) return next(e)
-  const { Box, Text, Button } = $.ui.resolve(e)
-  const width = Math.max(20, (e.props?.bodyColumns ?? 80) - 12)
+  if (!v || props?.hasSurvey) return undefined
+  const { Box, Text, Button } = ui
+  const width = Math.max(20, (props?.bodyColumns ?? 80) - 12)
   const line = `pm ▸ ${v.focus}`
   return (
     <Box>
@@ -138,9 +138,9 @@ async function drawBand($: any, e: any, next: any) {
 }
 
 /** The pane: goal, focus, the plan tree, decisions in force, open questions. */
-async function drawPane($: any, e: any) {
+async function drawPane($: any, ui: any) {
   const v: View | null = await read($, viewAtom)
-  const { Box, Text } = $.ui.resolve(e)
+  const { Box, Text } = ui
   if (!v) return <Text dimColor>No plan in this session yet.</Text>
   return (
     <Box flexDirection="column">
@@ -171,18 +171,18 @@ async function registerTools($: any) {
 }
 
 /** Logs a worker's or reviewer's report and moves a completed worker's own node to review. */
-async function recordReport($: any, s: Store, e: { agentId: string; subagentType: string; status: string; text: string }) {
+async function recordReport($: any, s: Store, report: { agentId: string; subagentType: string; status: string; text: string }) {
   const rt = await s.runtime()
   // Only the agent's own dispatch says which node it served; a guess would move the wrong node.
-  const node = rt.dispatches[e.agentId]
-  const first = (e.text || `(${e.status}, no report)`).replace(/\s+/g, ' ').slice(0, 400)
-  await s.log({ at: now(), kind: e.subagentType === WORKER ? 'report' : 'review', text: `${e.agentId} ${e.status}: ${first}${node ? '' : ' (node unknown)'}`, node })
+  const node = rt.dispatches[report.agentId]
+  const first = (report.text || `(${report.status}, no report)`).replace(/\s+/g, ' ').slice(0, 400)
+  await s.log({ at: now(), kind: report.subagentType === WORKER ? 'report' : 'review', text: `${report.agentId} ${report.status}: ${first}${node ? '' : ' (node unknown)'}`, node })
   if (node) {
-    const { [e.agentId]: _done, ...rest } = rt.dispatches
+    const { [report.agentId]: _done, ...rest } = rt.dispatches
     await s.saveRuntime({ ...(await s.runtime()), dispatches: rest })
   }
-  if (e.status !== 'completed') S.nudges.push(`the ${e.subagentType === WORKER ? 'worker' : 'reviewer'} ${e.agentId}${node ? ` on ${node}` : ''} ${e.status}: read what it wrote and decide with the human`)
-  if (e.subagentType === WORKER && node && e.status === 'completed') {
+  if (report.status !== 'completed') S.nudges.push(`the ${report.subagentType === WORKER ? 'worker' : 'reviewer'} ${report.agentId}${node ? ` on ${node}` : ''} ${report.status}: read what it wrote and decide with the human`)
+  if (report.subagentType === WORKER && node && report.status === 'completed') {
     const project = await s.load()
     const n = project.plan.nodes.find(x => x.id === node)
     if (n && (n.state === 'doing' || n.state === 'todo')) {
@@ -458,12 +458,12 @@ export const register: Register = (on, options) => {
 
   // ---- what the human sees ---------------------------------------------------------
 
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => drawBand($, e, next))
-  on('ui.render', { component: 'Pane', requestId: PANE_ID }, async ($, e) => drawPane($, e))
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => (await drawBand($, e.props, $.ui.resolve(e))) ?? next(e))
+  on('ui.render', { component: 'Pane', requestId: PANE_ID }, async ($, e) => drawPane($, $.ui.resolve(e)))
 
   on('command.run', { command: 'pm' }, async ($, e) => {
     try {
-      return await serial(() => pmCommand($, e))
+      return await serial(() => pmCommand($, e.args))
     } catch (error) {
       if (error instanceof PmError) return { text: `pm: ${error.message}` }
       throw error
@@ -471,11 +471,11 @@ export const register: Register = (on, options) => {
   })
 }
 
-async function pmCommand($: any, e: { args: string }): Promise<{ text: string; context?: string[] }> {
+async function pmCommand($: any, args: string): Promise<{ text: string; context?: string[] }> {
     const s = await ensure($)
     const fired = S.fired
-    const [verb = 'status', ...rest] = e.args.trim().split(/\s+/).filter(Boolean)
-    const arg = e.args.trim().slice(verb.length).trim()
+    const [verb = 'status', ...rest] = args.trim().split(/\s+/).filter(Boolean)
+    const arg = args.trim().slice(verb.length).trim()
     if (verb === 'doctor') {
       const version = await $.session.version().catch(() => undefined)
       const lines = [

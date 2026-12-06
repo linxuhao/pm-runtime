@@ -38,6 +38,13 @@ function engine(on: any) {
   on('agent.report', (_: any, e: any) => ({ text: e.text }))
   on('turn.start', (_: any, e: any) => e)
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
+  on('tool.offer', () => ({ isOffered: true }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.version', () => ({ value: { version: '2.1.335', base: '2.1.335', builtAt: '' } }))
+  on('ui.render', ($: any, e: any) => {
+    const { Text } = $.ui.resolve(e)
+    return h(Text, null, 'engine')
+  })
   return { tools, commands, seen }
 }
 
@@ -125,4 +132,50 @@ test('a turn that edited files without a pm_log is nudged on the next prompt', a
   await $.turn.complete({ turnId: 't1', answer: 'edited', reason: 'end' } as any)
   const next = await say($, 'and now?')
   expect(next.context?.join('\n')).toContain('without a pm_log')
+})
+
+const PRESENTATION = { isFullscreen: false, columns: 100 }
+const pm = ($: any, args: string) => $.command.run({ command: 'pm', args, origin: { kind: 'composer' }, presentation: PRESENTATION })
+
+test('workers are not offered the pm tools; the main session is', async ($, on) => {
+  await seeded($, on)
+  const worker = await $.tool.offer({ tool: T('pm_plan'), provider: { kind: 'plugin', name: 'pm-runtime' }, for: 'list', agentId: 'a1', subagentType: 'pm-runtime:worker' } as any)
+  expect(worker.isOffered).toBe(false)
+  const main = await $.tool.offer({ tool: T('pm_plan'), provider: { kind: 'plugin', name: 'pm-runtime' }, for: 'list' } as any)
+  expect(main.isOffered).toBe(true)
+  const other = await $.tool.offer({ tool: 'Read', provider: { kind: 'engine' }, for: 'list', agentId: 'a1', subagentType: 'pm-runtime:worker' } as any)
+  expect(other.isOffered).toBe(true)
+})
+
+test('/pm prints the brief, records a human decision without a quote, and answers a question', async ($, on) => {
+  await seeded($, on)
+  await call($, 'pm_ask', { text: 'which bench?', node: 'n2' })
+  const status = await pm($, '')
+  expect(status.text).toContain('<pm-brief>')
+  const d = await pm($, 'decide no Postgres')
+  expect(d.text).toContain('Recorded D1')
+  expect((await kept($, 'decisions'))[0]).toEqual(expect.objectContaining({ text: 'no Postgres', by: 'human' }))
+  const a = await pm($, 'answer Q1 the nightly one')
+  expect(a.text).toContain('Answered Q1')
+  expect((await kept($, 'project')).questions[0].answer).toBe('the nightly one')
+  const doctor = await pm($, 'doctor')
+  expect(doctor.text).toContain('plan in this session: yes')
+})
+
+test('the band shows the focus path and the pane the plan, on every surface', async ($, on) => {
+  await seeded($, on)
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const band = await $.ui.mount({
+      plugin: 'pm-runtime', surface, component: 'AbovePrompt', requestId: 'band',
+      props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3, bodyColumns: 80, scroll: { offset: 0, bodyRows: 3 }, view: {} },
+    } as any)
+    expect((await band.find({ type: 'Text', text: /pm ▸ Search API › ranking/ }))).toBeTruthy()
+    await band.unmount()
+    const pane = await $.ui.mount({
+      plugin: 'pm-runtime', surface, component: 'Pane', requestId: 'pm-runtime',
+      props: { title: 'pm-runtime', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+    } as any)
+    expect((await pane.find({ type: 'Text', text: /n2 ranking/ }))).toBeTruthy()
+    await pane.unmount()
+  }
 })

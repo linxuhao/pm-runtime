@@ -48,6 +48,8 @@ export type Question = {
   asked_at: string
   answer?: string
   answered_at?: string
+  /** The PM's proposal to end the plan (pm_end without a quote). */
+  end?: true
 }
 
 export type LogEntry = { at: string; kind: string; text: string; node?: string }
@@ -58,6 +60,8 @@ export type Project = {
   decisions: Decision[]
   questions: Question[]
   notes: string
+  /** Set once the plan has ended: the session then has no plan until pm_init starts one. */
+  ended?: { at: string; summary: string; quote?: string }
 }
 
 export class PmError extends Error {}
@@ -298,6 +302,32 @@ export const addQuestion = (project: Project, input: { text: string; node?: stri
   if (input.node) q.node = input.node
   return q
 }
+
+// ---- ending -------------------------------------------------------------------
+
+/** The open nodes, for an ending proposal: the human sees what would be left. */
+export const openNodes = (plan: Plan): PlanNode[] => plan.nodes.filter(isOpen)
+
+/** The PM proposes ending: one open question, reused while it stands. */
+export const proposeEnd = (project: Project, summary: string, now: string): { project: Project; question: Question } => {
+  const standing = project.questions.find(q => q.end && q.status === 'open')
+  const open = openNodes(project.plan)
+  const left = open.length ? ` Still open: ${open.slice(0, 10).map(n => `${n.id} ${n.title}`).join(', ')}${open.length > 10 ? ` (+${open.length - 10})` : ''}.` : ''
+  const asked = `End this plan? ${text(summary, 'summary')}${left}`
+  if (standing) {
+    const question = { ...standing, text: asked, asked_at: now }
+    return { project: { ...project, questions: project.questions.map(q => (q.id === standing.id ? question : q)) }, question }
+  }
+  const question: Question = { ...addQuestion(project, { text: asked }, now), end: true }
+  return { project: { ...project, questions: [...project.questions, question] }, question }
+}
+
+/** Ends the plan; an open ending proposal is answered by it. */
+export const endPlan = (project: Project, summary: string, now: string, quote?: string): Project => ({
+  ...project,
+  ended: { at: now, summary: text(summary, 'summary'), ...(quote ? { quote } : {}) },
+  questions: project.questions.map(q => (q.end && q.status === 'open' ? { ...q, status: 'answered' as const, answer: quote ?? summary, answered_at: now } : q)),
+})
 
 export const answerQuestion = (questions: readonly Question[], id: string, answer: string | undefined, now: string, withdraw = false): Question[] => {
   const q = questions.find(x => x.id === id) ?? fail(`no question ${id}`)

@@ -48,4 +48,21 @@ Books:
 - Any turn that changed files ends with a pm_log line saying what it served.
 - Keep notes short. Temporary notes are what is in flight; move what stays true to permanent,
   and remove a line that no longer holds (pm_note remove).
-- pm_status shows the full picture when the [pm] lines are not enough.`
+- pm_status shows the full picture when the [pm] lines are not enough.
+
+Ending:
+- When the goal looks met, or the human seems done with it, propose ending: tell them what was
+  done and what is left, then call pm_end with a summary in the same reply. The call ends your
+  turn, so you wait for their answer instead of going on (a /goal loop included).
+- The plan ends only on the human's word: pm_end with their words as quote, or their /pm end.`
+
+/**
+ * The rule that goes with the [time] lines: a section of its own, sent whether or not the
+ * session has a plan. Static text, so the prompt cache holds.
+ */
+export const TIME_RULE = `# The time (pm-runtime)
+
+The human's messages carry a [time] line: the current time in their timezone. A tool result
+carries a newer one when a minute or more has passed. Begin each reply to the human with the
+latest [time] as written (date, time and zone). Never estimate or invent a time; when you need
+one and have none, read the clock with a command.`

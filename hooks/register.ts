@@ -2,9 +2,10 @@
 // and moves between releases; the rules live in src/.
 import type { Register } from 'claude-code'
 
-import { addDecision, PmError, type Project } from '../src/core/model'
+import { addDecision, endPlan, PmError, type Project } from '../src/core/model'
 import { focusPath, renderBrief, renderPin, renderPmContext } from '../src/core/render'
-import { METHOD } from '../src/method'
+import { formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/core/time'
+import { METHOD, TIME_RULE } from '../src/method'
 import { Store, type Key } from '../src/store'
 import { INIT_SPEC, runTool, SPECS, type ToolName } from '../src/tools'
 import { drawBand, drawPane, PANE_ID, publishView } from '../src/ui'
@@ -27,10 +28,17 @@ const LOG = { plugin: 'pm-runtime', key: 'log' } as const
 const PROMPTS = { plugin: 'pm-runtime', key: 'prompts' } as const
 const RUNTIME = { plugin: 'pm-runtime', key: 'runtime' } as const
 const ARCHIVE = { plugin: 'pm-runtime', key: 'archive' } as const
+// Not kept with the transcript: it outlives a reload of the mod, not a new process. So a
+// reload, whose conversation still holds the brief, does not send it again; a resume does.
+const BRIEFED = { plugin: 'pm-runtime', key: 'briefed' } as const
+/** Tools whose result may carry a newer [time]. Not Skill (an own answer after next drops a
+ * skill's text), nor web tools (any hook on them stops their move to the background). */
+const STAMPED = /^(Bash|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|Agent|mcp__pm-runtime__pm_[a-z]+)$/
 
 // Module state: a reload starts it over, which costs one extra brief, nothing more.
 const S = {
-  briefNext: true,
+  /** Set when the conversation may have lost the brief: a session end (resume, clear), a failed compaction brief. */
+  briefNext: false,
   toolsRegistered: false,
   turn: { work: 0, edits: 0, logged: false, dispatched: false },
   nudges: [] as string[],
@@ -38,6 +46,21 @@ const S = {
   early: [] as { at: string; text: string }[],
   /** The tail of the queue every read-modify-write of the books runs on. */
   chain: Promise.resolve() as Promise<unknown>,
+  /** The [time] lines: on or off, the human's zone, and when the model last saw one. */
+  stamps: true,
+  timeZone: '' as string,
+  lastStampAt: 0,
+}
+
+/** The engine's clock: a test can set it, and the host's is the one that counts. */
+async function clockNow($: any): Promise<number> {
+  return Number(await $.clock.now().catch(() => Date.now())) || Date.now()
+}
+
+/** The current time for the model, in the human's zone; remembers that it was shown. */
+function stampAt(ms: number): string {
+  S.lastStampAt = ms
+  return timeLine(ms, S.timeZone)
 }
 
 /**
@@ -137,7 +160,10 @@ async function compactionBrief(s: Store, project: Project): Promise<string> {
 }
 
 export const register: Register = (on, options) => {
-  const nudgeCalls = Number((options as Record<string, unknown>)?.dispatch_nudge_calls ?? 8) || 8
+  const opts = (options ?? {}) as Record<string, unknown>
+  const nudgeCalls = Number(opts.dispatch_nudge_calls ?? 8) || 8
+  S.stamps = opts.timestamps !== false
+  S.timeZone = typeof opts.timezone === 'string' ? opts.timezone.trim() : ''
   const turn = S.turn
   const nudges = S.nudges
   const fired = S.fired
@@ -147,7 +173,6 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     count('session.start')
     const ran = await next(e)
-    S.briefNext = true
     // A new session (or a reload) offers the tools anew.
     S.toolsRegistered = false
     S.early.length = 0
@@ -155,8 +180,8 @@ export const register: Register = (on, options) => {
     await $.tool.register({ ...INIT_SPEC, isDeferred: false })
     await $.command.register({
       name: 'pm',
-      description: 'pm-runtime: status · open · decide <text> · answer <id> <text> · doctor',
-      argumentHint: '[status|open|decide|answer|doctor]',
+      description: 'pm-runtime: status · open · decide <text> · answer <id> <text> · end [summary] · doctor',
+      argumentHint: '[status|open|decide|answer|end|doctor]',
     })
     const project = (await s.exists()) ? await s.load().catch(() => undefined) : undefined
     if (project) await registerTools($)
@@ -176,7 +201,8 @@ export const register: Register = (on, options) => {
   })
 
   on('session.end', async ($, e, next) => {
-    if ((e as { reason?: string }).reason === 'clear') S.briefNext = true
+    // A resume or a /clear follows: the conversation that comes may not hold the brief.
+    S.briefNext = true
     return next(e)
   })
 
@@ -186,30 +212,41 @@ export const register: Register = (on, options) => {
     const ran = await next(e)
     // The main thread offers Agent; a worker does not. Workers get <pm-context>, not the PM method.
     if (!e.tools.includes('Agent')) return ran
-    if (!(await (await ensure($)).exists())) return ran
-    count('prompt.compose')
-    return { sections: [...ran.sections, { id: `${PLUGIN}:method`, text: METHOD, scope: 'session' as const }] }
+    // Both sections are static text, so the system prompt changes only when a plan starts or ends.
+    const sections = [...ran.sections]
+    if (S.stamps) sections.push({ id: `${PLUGIN}:time`, text: TIME_RULE, scope: 'session' as const })
+    if (await (await ensure($)).exists()) {
+      count('prompt.compose')
+      sections.push({ id: `${PLUGIN}:method`, text: METHOD, scope: 'session' as const })
+    }
+    return { sections }
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (e.command || e.isMeta || !HUMAN_ORIGINS.has(e.origin?.kind)) return next(e)
+    if (e.command || e.isMeta) return next(e)
+    // Every message the model gets as a user turn carries the time; it is new text, never a rewrite.
+    const time = S.stamps ? [stampAt(await clockNow($))] : []
+    const withTime = { ...e, context: [...(e.context ?? []), ...time] }
+    if (!HUMAN_ORIGINS.has(e.origin?.kind)) return next(time.length ? withTime : e)
     count('prompt.submit')
     const s = await ensure($)
     if (!(await s.exists())) {
       S.early.push({ at: now(), text: e.text })
       S.early.splice(0, Math.max(0, S.early.length - EARLY_PROMPTS))
-      return next(e)
+      return next(time.length ? withTime : e)
     }
+    const fresh = S.briefNext || (await $.state.get(BRIEFED)).value !== true
     const block = await serial(async () => {
       await s.rememberPrompt(e.text, now())
       const project = await s.load()
       const rt = await s.runtime()
       const pin = renderPin(project, { turnsSinceLog: rt.turns - rt.last_log_turn, nudges, workers: rt.dispatches })
       nudges.length = 0
-      return S.briefNext ? `${renderBrief(project, rt.dispatches)}\n${pin}` : pin
+      return fresh ? `${renderBrief(project, rt.dispatches)}\n${pin}` : pin
     })
+    if (fresh) await $.state.set(BRIEFED, true)
     S.briefNext = false
-    return next({ ...e, context: [...(e.context ?? []), block] })
+    return next({ ...e, context: [...withTime.context, block] })
   })
 
   on('session.compact', async ($, e, next) => {
@@ -237,6 +274,7 @@ export const register: Register = (on, options) => {
         return brief
       })
       S.briefNext = false
+      await $.state.set(BRIEFED, true)
       count('session.compact')
       return { ...ran, messages: [...ran.messages, { role: 'user' as const, text, toolUses: [] }] }
     } catch {
@@ -266,7 +304,11 @@ export const register: Register = (on, options) => {
             workers: name === 'pm_status' ? (await s.runtime()).dispatches : undefined,
           })
           // The prompts typed before the plan began can be quoted too, the goal's among them.
-          if (name === 'pm_init') for (const p of S.early.splice(0)) await s.rememberPrompt(p.text, p.at)
+          if (name === 'pm_init') {
+            for (const p of S.early.splice(0)) await s.rememberPrompt(p.text, p.at)
+            // Nudges about an ended plan's turns are not the new plan's.
+            S.nudges.length = 0
+          }
           if (name === 'pm_log' || name === 'pm_done') {
             const rt = await s.runtime()
             await s.saveRuntime({ ...rt, last_log_turn: rt.turns })
@@ -277,6 +319,9 @@ export const register: Register = (on, options) => {
           await registerTools($)
           return { result: `${text}\n\n${METHOD}` }
         }
+        // A proposal to end waits for the human: the turn ends, and no Stop hook (a /goal's
+        // evaluator) can send the model back to keep going.
+        if (name === 'pm_end' && !input.quote) return { result: text, isEnd: true }
         return { result: text }
       } catch (error) {
         if (error instanceof PmError) return { deny: error.message }
@@ -292,15 +337,19 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // Counts the main session's work for the end-of-turn check.
-  on('tool.call', async ($, e, next) => {
-    if (!e.agentId) {
-      if (WORK_TOOLS.has(String(e.tool))) turn.work += 1
-      if (EDIT_TOOLS.has(String(e.tool))) turn.edits += 1
-      if (/__pm_(log|done)$/.test(String(e.tool))) turn.logged = true
-      if (e.tool === 'Agent') turn.dispatched = true
-    }
-    return next(e)
+  // Counts the main session's work for the end-of-turn check, and keeps the time fresh in a
+  // long turn: a result carries a newer [time] once a minute has passed since the last one.
+  on('tool.call', { tool: STAMPED }, async ($, e, next) => {
+    if (e.agentId) return next(e)
+    if (WORK_TOOLS.has(String(e.tool))) turn.work += 1
+    if (EDIT_TOOLS.has(String(e.tool))) turn.edits += 1
+    if (/__pm_(log|done)$/.test(String(e.tool))) turn.logged = true
+    if (e.tool === 'Agent') turn.dispatched = true
+    const ran = await next(e)
+    if (!S.stamps || ran.deny) return ran
+    const at = await clockNow($)
+    if (at - S.lastStampAt < STAMP_EVERY_MS) return ran
+    return { ...ran, context: [...(ran.context ?? []), stampAt(at)] } as typeof ran
   })
 
   // A worker or reviewer gets the PM's own prompt with <pm-context> appended, and is
@@ -390,6 +439,12 @@ async function pmCommand($: any, e: { args: string }): Promise<{ text: string; c
         `Claude Code: ${version?.version ?? 'unknown'}`,
         `plan in this session: ${(await s.exists()) ? 'yes' : 'no (pm_init starts one)'}`,
         `tools registered: ${S.toolsRegistered ? 'all' : 'pm_init only'}`,
+        `time lines: ${S.stamps ? `on, ${formatTime(await clockNow($), S.timeZone)}${S.timeZone && resolveZone(S.timeZone) !== S.timeZone ? ` (unknown zone "${S.timeZone}": the host's instead)` : S.timeZone ? '' : ' (the host\'s zone: set the timezone option to yours)'}` : 'off'}`,
+        await (async () => {
+          const pc = (await $.session.usage().catch(() => undefined))?.promptCache
+          if (!pc) return 'prompt cache: no reading yet'
+          return `prompt cache: ${pc.isWarm ? 'warm' : 'cold'}, ttl ${pc.ttl}, last miss: ${pc.lastMissCauses?.length ? pc.lastMissCauses.join(', ') : 'none seen'}`
+        })(),
         ...((await s.exists()) ? [await (async () => {
           const rt = await s.runtime()
           const miss = rt.compactions - rt.compaction_briefs
@@ -415,12 +470,28 @@ async function pmCommand($: any, e: { args: string }): Promise<{ text: string; c
       await publish($, await s.load())
       return { text: `Recorded ${d.id}: ${arg}`, context: [`The human recorded decision ${d.id} themselves: ${arg}`] }
     }
+    if (verb === 'end') {
+      const project = await s.load()
+      const summary = arg || 'ended by the human with /pm end'
+      await s.save(project, endPlan(project, summary, now()))
+      await s.log({ at: now(), kind: 'end', text: `${summary} (/pm end)` })
+      await publish($, undefined)
+      return {
+        text: 'Ended this session\'s plan. The [pm] lines stop; a new goal starts a new one.',
+        context: [`The human ended the plan with /pm end${arg ? `: ${arg}` : ''}. Start a new plan (pm_init) only when they set a new goal.`],
+      }
+    }
     if (verb === 'answer' && rest.length >= 2) {
       const id = rest[0]!
       const answer = arg.slice(id.length).trim()
       const project = await s.load()
       const q = project.questions.find(x => x.id === id)
       if (!q || q.status !== 'open') return { text: `${id} is not an open question.` }
+      if (q.end) {
+        // Ending takes the human's words: keep them as a prompt, so the PM can quote them.
+        await s.rememberPrompt(answer, now())
+        return { text: `Passed your answer on. /pm end ends the plan directly.`, context: [`The human answered the ending proposal ${id}: ${answer}. If they agree, pm_end with their words as quote; if not, pm_answer ${id} withdraw and go on.`] }
+      }
       const questions = project.questions.map(x => (x.id === id ? { ...x, status: 'answered' as const, answer, answered_at: now() } : x))
       await s.save(project, { ...project, questions })
       await s.log({ at: now(), kind: 'answer', text: `${id}: ${answer}` })

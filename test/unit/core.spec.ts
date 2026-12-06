@@ -265,3 +265,32 @@ test('the method and the agents name only tools the runtime registers', () => {
   assert.match(METHOD, /pm-runtime:worker/)
   assert.match(METHOD, /pm-runtime:reviewer/)
 })
+
+test('ending: a proposal is one open question listing what is left; ending answers it', async () => {
+  const { proposeEnd, endPlan } = await import('../../src/core/model')
+  let p = emptyProject('Ship search')
+  p = { ...p, plan: applyPlanOps(p.plan, [{ op: 'add', title: 'API' }, { op: 'add', title: 'docs' }], NOW).plan }
+  p = { ...p, plan: markDone(p.plan, 'n1', 'tests pass', NOW) }
+  const first = proposeEnd(p, 'API shipped', NOW)
+  assert.equal(first.question.text, 'End this plan? API shipped Still open: n2 docs.')
+  const again = proposeEnd(first.project, 'API shipped; docs later', NOW)
+  assert.equal(again.project.questions.length, 1)
+  assert.equal(again.question.id, first.question.id)
+  const ended = endPlan(again.project, 'API shipped', NOW, '好的，结束吧')
+  assert.deepEqual(ended.ended, { at: NOW, summary: 'API shipped', quote: '好的，结束吧' })
+  assert.equal(ended.questions[0]!.status, 'answered')
+  assert.throws(() => proposeEnd(p, '  ', NOW), PmError)
+})
+
+test('an ended plan is no plan: exists is false, load refuses, init starts clean', async () => {
+  const { endPlan } = await import('../../src/core/model')
+  const store = new Store(memBackend())
+  await store.init(emptyProject('Ship search'))
+  await store.archive([{ id: 'n9', title: 'old', state: 'done', parent: null } as any])
+  await store.save(await store.load(), endPlan(await store.load(), 'shipped', NOW))
+  assert.equal(await store.exists(), false)
+  await assert.rejects(store.load(), /plan ended \(shipped\)/)
+  await store.init(emptyProject('Next'))
+  assert.equal((await store.load()).plan.goal, 'Next')
+  assert.deepEqual(await store.archived(), [])
+})

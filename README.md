@@ -26,7 +26,7 @@ command.
   waiting for review, workers out, open questions, decisions). The last line asks Claude to
   say so when a request falls outside the focus, and to ask you whether it is a new node, a
   detour or a change of plan.
-- The first prompt of a session, and the first after a resume, carries the full brief:
+- The first prompt of a session, and the first after a resume (not after a reload of the mod), carries the full brief:
   focus, every decision in force, open questions, Claude's permanent notes, then the plan
   tree. A compaction ends with the brief, the last log lines and your last prompt, so the
   plan and the decisions survive it. If that ever fails, your next prompt carries the brief.
@@ -42,6 +42,15 @@ command.
   dispatch. A worker that failed or was stopped is flagged too.
 - A decision quotes your words. A short quote ("ok", "同意") counts only when it was the
   whole of one of your recent prompts, and changing the goal needs your words as well.
+- Every message carries the time in your timezone (`[time] 2026-12-06 17:30 Asia/Shanghai
+  (UTC+08:00)`). In a long turn a tool result (Bash, Read, edits, searches, agents) carries a
+  newer one, at most once a minute.
+  Claude begins each reply with it, and does not guess the time. This works with or without a plan.
+- When the goal looks met, Claude proposes ending the plan with `pm_end`. That call ends
+  its turn, so it waits for your answer instead of looping (under `/goal` too). The plan ends
+  on your words typed after that proposal, or when you type `/pm end`.
+- Nothing pm-runtime adds rewrites what was already sent, so the prompt cache holds (see
+  DESIGN §14).
 
 ## Install
 
@@ -76,17 +85,22 @@ usual.
 | `/pm open` | a pane beside the chat with the live plan |
 | `/pm decide <text>` | records a decision yourself (no quote needed) |
 | `/pm answer <id> <text>` | answers an open question |
-| `/pm doctor` | the Claude Code version, which hooks fired, and whether every compaction got its brief |
+| `/pm end [summary]` | ends this session's plan |
+| `/pm doctor` | the Claude Code version, which hooks fired, whether every compaction got its brief, the time and zone in use, and the prompt cache (warm or cold, the cause of the latest miss) |
 
 The band above the prompt shows the focus path. Its **plan** button opens the pane.
 
 Tools Claude calls: `pm_init`, `pm_plan`, `pm_focus` (push, detour, pop, switch),
 `pm_decide`, `pm_ask`, `pm_answer`, `pm_note`, `pm_log`, `pm_done` (needs evidence),
-`pm_status`. Agent types: `pm-runtime:worker` and `pm-runtime:reviewer`.
+`pm_status`, `pm_end`. Agent types: `pm-runtime:worker` and `pm-runtime:reviewer`.
 
-Option: `dispatch_nudge_calls` (default 8) sets how many tool calls one main-session turn
-makes before the dispatch suggestion. Set it in the config menu, or under `pluginConfigs`
-in settings.
+Options, set in the config menu or under `pluginConfigs` in settings:
+
+| Option | Default | |
+|---|---|---|
+| `timezone` | the zone of the machine Claude Code runs on | your IANA zone, such as `Asia/Shanghai` or `Europe/Paris`. Set it when Claude Code runs on a server or in a container |
+| `timestamps` | `true` | the `[time]` lines and the rule to begin each reply with them |
+| `dispatch_nudge_calls` | 8 | tool calls in one main-session turn before the dispatch suggestion |
 
 ## What it stores, and where
 

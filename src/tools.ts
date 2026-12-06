@@ -4,7 +4,7 @@
 
 import {
   addDecision, addQuestion, answerQuestion, appendNote, applyFocus, applyPlanOps, archiveSettled, emptyProject,
-  markDone, nodeById, noteSection, PmError, removeNote, type FocusOp, type PlanOp, type Project,
+  endPlan, markDone, nodeById, noteSection, PmError, proposeEnd, removeNote, type FocusOp, type PlanOp, type Project,
 } from './core/model'
 import { findQuote, MIN_QUOTE, SHORT_QUOTE_RECENT } from './core/quote'
 import { BRIEF_TEMP_LINES, focusPath, renderBrief } from './core/render'
@@ -12,7 +12,7 @@ import { ARCHIVE_AT, projectSize, type Store } from './store'
 
 export type ToolName =
   | 'pm_init' | 'pm_plan' | 'pm_focus' | 'pm_decide' | 'pm_ask' | 'pm_answer'
-  | 'pm_note' | 'pm_log' | 'pm_done' | 'pm_status'
+  | 'pm_note' | 'pm_log' | 'pm_done' | 'pm_status' | 'pm_end'
 
 type Spec = { name: ToolName; description: string; inputSchema: Record<string, unknown> }
 
@@ -111,6 +111,16 @@ export const SPECS: Spec[] = [
       'Use it when the per-turn [pm] lines are not enough.',
     inputSchema: obj({ all: { type: 'boolean' }, log: { type: 'number' } }),
   },
+  {
+    name: 'pm_end',
+    description:
+      'End this session\'s plan, or propose ending it. Without quote, a proposal: write it to the human in this ' +
+      'same reply, before the call (what was done, what is left open, what you suggest). The call records it as an ' +
+      'open question and ENDS YOUR TURN, so you wait for the human instead of going on, under a /goal too. With ' +
+      'quote, the human\'s words agreeing to end it, verbatim: the plan ends and the [pm] lines stop; pm_init starts ' +
+      'a new plan when the human sets a new goal.',
+    inputSchema: obj({ summary: str, quote: str }, ['summary']),
+  },
 ]
 
 export type ToolContext = {
@@ -123,9 +133,9 @@ export type ToolContext = {
 
 type Input = Record<string, any>
 
-const needQuote = async (store: Store, quote: unknown): Promise<string> => {
+const needQuote = async (store: Store, quote: unknown, since?: string): Promise<string> => {
   if (typeof quote !== 'string' || !quote.trim()) throw new PmError('quote is required: the human\'s own words, verbatim')
-  const prompts = await store.prompts()
+  const prompts = (await store.promptRecords()).filter(p => !since || p.at >= since).map(p => p.text)
   if (!findQuote(quote, prompts)) {
     throw new PmError(
       `quote not found in the ${prompts.length} prompts the human typed in this session. Copy their words ` +
@@ -230,6 +240,26 @@ export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): P
       if (input.all === true) parts.push(...(await history(store, before)))
       if (recent.length) parts.push('', 'Recent log:', ...recent.map(l => `- ${l.at.slice(0, 16)} ${l.kind}${l.node ? ` ${l.node}` : ''}: ${l.text}`))
       return parts.join('\n')
+    }
+    case 'pm_end': {
+      const summary = String(input.summary ?? '').trim()
+      if (input.quote === undefined || input.quote === '') {
+        const r = proposeEnd(before, summary, now)
+        after = r.project
+        reply = `Proposed ending as ${r.question.id}. Your turn ends with this call: the human answers. ` +
+          'If they agree, pm_end with their words as quote; if not, pm_answer withdraw and go on.'
+        log = { kind: 'end-proposal', text: `${r.question.id}: ${summary}` }
+        break
+      }
+      // Ending is final for these books: it answers a standing proposal, in words typed after it.
+      const proposal = before.questions.find(q => q.end && q.status === 'open')
+      if (!proposal) throw new PmError('propose first: pm_end without quote, in a reply that tells the human; end it when they answer')
+      const quote = await needQuote(store, input.quote, proposal.asked_at)
+      after = endPlan(before, summary, now, quote)
+      reply = 'The plan has ended; the [pm] lines stop. Tell the human in one line. pm_init starts a new plan ' +
+        'only when they set a new goal. If a /goal is still set, they can clear it with /goal clear.'
+      log = { kind: 'end', text: `${summary} (the human: ${quote})` }
+      break
     }
     default:
       throw new PmError(`unknown tool ${name}`)

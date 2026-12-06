@@ -1,13 +1,14 @@
-# pm-runtime — design r4
+# pm-runtime — design r5
 
 A Claude Code mod that turns a long, human-led session into a small project-management
 runtime. The human leads. The main session keeps the plan, the focus and the human's
 decisions. Subagents do the content work. Claude operates the system itself through tools;
 the human never has to type a command (they can, and can see everything in a pane).
 
-Status: r4, 2026-12-06. Approved by the owner; v0.1.0 kept the books in `.pm/` files, v0.2.0
+Status: r5, 2026-12-06. Approved by the owner; v0.1.0 kept the books in `.pm/` files, v0.2.0
 keeps them with the session. r4 (v0.3.0) ports the lessons of AItelier's driver and steward
-history (§13). Edited in place; no addendum files.
+history (§13). r5 (v0.4.0) adds the time on every message, `pm_end`, and the prompt-cache
+rules (§14). Edited in place; no addendum files.
 
 ## 1. Problem
 
@@ -128,6 +129,7 @@ Kept few and coarse; each tool description is a short paragraph.
 | `pm_log(text, node?)` | one line: what this turn did and for which node |
 | `pm_done(node, evidence)` | `review` → `done`; evidence is required (a command and its result, a commit, a reviewer's verdict) |
 | `pm_status(all?, log?)` | the full brief plus recent log lines; `all` adds the history: replaced decisions, settled questions, archived nodes, every temporary note |
+| `pm_end(summary, quote?)` | without `quote`, a proposal to end: one open question, and the turn ends (§14); with the human's words, the plan ends |
 
 There is no `pm_dispatch` tool. Dispatch goes through the ordinary Agent tool (§6), so
 background runs, `SendMessage`, worktree isolation and the agents view all keep working.
@@ -333,4 +335,59 @@ resume brings back the books as of the last finished turn.
 Not ported: wake echo, continuation checks, dormancy and round caps (pm-runtime has no
 autonomous loop), and compare-and-set on the books (one session's hooks; revisit if lost
 updates appear).
+
+## 14. Time, ending, and the prompt cache (v0.4.0)
+
+**The time.** The engine does not know the human's timezone (the session may run on a
+server in UTC while the human is elsewhere), so it is the `timezone` option, an IANA name;
+left empty, the host's zone. Every message the model gets as a user turn (the human's, a
+notification's) carries `[time] 2026-12-06 17:30 Asia/Shanghai (UTC+08:00)` as `prompt.submit`
+context, plan or no plan. In a long turn, a main-session tool result carries a newer one
+(`tool.call` context) once a minute has passed since the model last saw one. Only the common
+tools' results do (Bash, Read, the edit tools, Grep, Glob, Agent, the pm tools): an own answer
+after `next(e)` drops a Skill's text, and any hook on the web tools stops their move to the
+background, so a reply written
+an hour into a turn still has the real time. A static system section (`pm-runtime:time`) tells
+the model to begin each reply with the latest `[time]` and never to estimate one. Lesson from
+this session: the model guessed times in its own progress notes and was wrong by up to nine
+minutes. The hooks read `$.clock.now()`, so the engine's clock, which a test can set, is the
+one that counts. `timestamps: false` turns all of it off.
+
+**Ending.** `pm_end(summary)` without a quote is a proposal. It records one open question,
+`End this plan? <summary> Still open: …`, and the tool answers `isEnd: true`: the turn ends
+once the reply's calls have their results, and no Stop hook, including a `/goal` evaluator,
+can send the model back. So the model writes its proposal to the human in the same reply and
+then waits, instead of looping on a goal it believes is met. The human's agreement is
+quote-checked like a decision (`pm_end` with `quote`), but only against a standing proposal
+and only in words typed after it was asked: an old "looks good" cannot end the books. An
+answer given through `/pm answer` on the proposal is kept as a prompt, so it can be quoted. Or
+the human types `/pm end`. An ended
+plan counts as none: `exists()` is false, `load()` refuses, the pin, the method section, the
+compaction brief and dispatch context stop, and `pm_init` starts clean books (archive too).
+The tools stay registered, so the tool list does not change.
+
+**The brief after a reload.** A reload of the mod restarts its module state, and v0.3 sent the
+full brief again on the next prompt, though the conversation still held it (seen while
+developing: the human asked why the long block came back). A `briefed` flag in plain
+`$.state`, which outlives a reload but not a process, now decides: a reload sends no brief; a
+new process (a resume), a session end (resume or `/clear` inside a process) and a failed
+compaction brief do.
+
+**The prompt cache.** A miss re-sends the whole conversation, so pm-runtime must never change
+what was already sent. The rules:
+
+- Everything per-turn (the time, the pin, the brief, nudges) is new context on the new message
+  or tool result, never a rewrite of earlier messages.
+- System sections are static text. They change only when a plan starts or ends (the method),
+  which is twice a plan, not every turn.
+- Tools are registered once (all of them at `pm_init` or when a session with books starts) and
+  never unregistered.
+
+Measured on this session's transcript (2026-12-06), counting a prefix loss when a request
+read fewer cached tokens than the previous request had cached: 262 main-thread requests
+across mod reloads, `pm_init`, dispatches and the dogfood, and **no loss outside the 3
+compactions**. `/pm doctor` prints the engine's own reading (`$.session.usage().promptCache`):
+warm or cold, the TTL, and the causes of the latest miss (`system_prompt_changed`,
+`tools_changed`, `messages_rewritten`, …), so a regression shows up without a transcript
+analysis.
 

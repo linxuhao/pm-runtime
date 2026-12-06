@@ -1,7 +1,7 @@
 {
   "name": "pm-runtime",
-  "version": "0.3.0",
-  "description": "Keeps a long, human-led Claude Code session on plan: a plan tree, a focus stack with detours, the human's decisions, and dispatch to subagents, kept by Claude in .pm/.",
+  "version": "0.4.0",
+  "description": "Keeps a long, human-led Claude Code session on plan: a plan tree, a focus stack with detours, the human's decisions, dispatch to subagents, and the time on every message. The books live with the session.",
   "author": {
     "name": "linxuhao",
     "url": "https://github.com/linxuhao"
@@ -25,6 +25,18 @@
       "title": "Dispatch nudge threshold",
       "description": "Tool calls in one main-session turn after which pm-runtime suggests dispatching to a worker.",
       "default": 8
+    },
+    "timezone": {
+      "type": "string",
+      "title": "Your timezone",
+      "description": "IANA name, such as Asia/Shanghai or Europe/Paris, for the [time] line on every message. Empty: the zone of the machine Claude Code runs on.",
+      "default": ""
+    },
+    "timestamps": {
+      "type": "boolean",
+      "title": "Time on every message",
+      "description": "Put the current time on each message the model gets, and have it begin each reply with it.",
+      "default": true
     }
   }
 }

@@ -17,6 +17,8 @@ declare module 'claude-code' {
       prompts: any
       runtime: any
       archive: any
+      /** Whether this process already sent the brief into the conversation (not kept with the transcript). */
+      briefed: boolean
     }
   }
 }

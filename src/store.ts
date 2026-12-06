@@ -64,13 +64,16 @@ export class Store {
     this.backend = backend
   }
 
+  /** Whether the session has a plan in force; an ended one counts as none. */
   async exists(): Promise<boolean> {
-    return (await this.backend.get('project')) != null
+    const saved = (await this.backend.get('project')) as Saved | null | undefined
+    return saved != null && !saved.ended
   }
 
   async load(): Promise<Project> {
     const saved = (await this.backend.get('project')) as Saved | null | undefined
     if (!saved) throw new PmError('this session has no plan yet: agree a goal with the human, then call pm_init')
+    if (saved.ended) throw new PmError(`this session's plan ended (${saved.ended.summary}). pm_init starts a new one when the human sets a new goal`)
     const decisions = ((await this.backend.get('decisions')) as Decision[] | null | undefined) ?? []
     return { ...saved, decisions }
   }
@@ -97,6 +100,7 @@ export class Store {
     await this.save(undefined, project)
     await this.backend.set('log', [])
     await this.backend.set('runtime', freshRuntime())
+    if (((await this.backend.get('archive')) as unknown[] | null | undefined)?.length) await this.backend.set('archive', [])
   }
 
   /** Keeps settled nodes that left the plan; the oldest go first when the archive is full. */

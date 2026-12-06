@@ -8,10 +8,14 @@ const ROOT = '/work/repo'
 const KEPT = new Map<string, unknown>()
 const kept = async (_$: any, key: string) => KEPT.get(key) as any
 const T = (name: string) => `mcp__pm-runtime__${name}`
+// The engine's clock as the plugin reads it ($.clock.now).
+const CLOCK = { ms: Date.UTC(2026, 11, 6, 9, 30) }
 
 /** The engine's answers a session needs; $.state is the kit's own. */
 function engine(on: any) {
   KEPT.clear()
+  CLOCK.ms = Date.UTC(2026, 11, 6, 9, 30)
+  on('clock.now', () => ({ value: CLOCK.ms }))
   on('state.set', (_: any, e: any, next: any) => {
     if (e.plugin === 'pm-runtime') KEPT.set(e.key, e.value)
     return next(e)
@@ -27,6 +31,7 @@ function engine(on: any) {
     return { value: { command: e.name } }
   })
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('session.end', () => ({ sessionId: 's1' }))
   on('prompt.submit', (_: any, e: any) => ({ text: e.text, context: e.context }))
   // Beneath the plugin: what reached the engine, and its answers.
   const seen = { agentPrompt: '', spawns: 0 }
@@ -94,7 +99,8 @@ test('the first human prompt carries the brief and the pin; the next one only th
 test('a prompt that is not the human\'s gets no pin and is not kept as a quote source', async ($, on) => {
   await seeded($, on)
   const r = await $.prompt.submit({ text: 'task done', wait: false, origin: { kind: 'task-notification' } } as any)
-  expect(r.context ?? []).toEqual([])
+  // The time only: no [pm] lines.
+  expect(r.context ?? []).toEqual([expect.stringMatching(/^\[time\] /)])
   expect(JSON.stringify((await kept($, 'prompts')) ?? [])).not.toContain('task done')
 })
 
@@ -289,4 +295,125 @@ test('the band shows the focus path and the pane the plan, on every surface', as
     expect((await pane.find({ type: 'Text', text: /n2 ranking/ }))).toBeTruthy()
     await pane.unmount()
   }
+})
+
+const compose = ($: any, tools: string[]) =>
+  $.prompt.compose({ model: 'opus', promptModel: 'opus', surfaces: ['terminal'], tools, outputStyle: null, traits: [] } as any)
+const sectionIds = (r: any) => (r.sections ?? []).map((x: any) => x.id)
+
+test('every message carries the time in the human\'s zone; a long turn gets a newer one on a tool result', { options: { timezone: 'Asia/Shanghai' } } as any, async ($: any, on: any) => {
+  engine(on)
+  on('prompt.compose', () => ({ sections: [] }))
+  await start($)
+  expect((await say($, 'hello')).context).toEqual(['[time] 2026-12-06 17:30 Asia/Shanghai (UTC+08:00)'])
+  // Within the minute: the result is left as it is.
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' } as any)).context ?? []).toEqual([])
+  CLOCK.ms += 61_000
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' } as any)).context).toEqual(['[time] 2026-12-06 17:31 Asia/Shanghai (UTC+08:00)'])
+  // A subagent's tool results are its own.
+  CLOCK.ms += 120_000
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'a1' } as any)).context ?? []).toEqual([])
+  const note = await $.prompt.submit({ text: 'task done', wait: false, origin: { kind: 'task-notification' } } as any)
+  expect(note.context).toEqual(['[time] 2026-12-06 17:33 Asia/Shanghai (UTC+08:00)'])
+  // The rule rides in the system prompt as static text: the same with or without a plan.
+  const before = await compose($, ['Agent', 'Read'])
+  expect(sectionIds(before)).toEqual(['pm-runtime:time'])
+  await call($, 'pm_init', { goal: 'Ship search' })
+  const after = await compose($, ['Agent', 'Read'])
+  expect(sectionIds(after)).toEqual(['pm-runtime:time', 'pm-runtime:method'])
+  expect(after.sections[0].text).toBe(before.sections[0].text)
+  // A worker's system prompt gets neither.
+  expect(sectionIds(await compose($, ['Read']))).toEqual([])
+})
+
+test('with timestamps off, no [time] line and no time rule', { options: { timestamps: false } } as any, async ($: any, on: any) => {
+  engine(on)
+  on('prompt.compose', () => ({ sections: [] }))
+  await start($)
+  expect((await say($, 'hello')).context ?? []).toEqual([])
+  CLOCK.ms += 600_000
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' } as any)).context ?? []).toEqual([])
+  expect(sectionIds(await compose($, ['Agent']))).toEqual([])
+})
+
+test('pm_end without a quote proposes and ends the turn; the human\'s words end the plan', async ($, on) => {
+  await seeded($, on)
+  const proposed = await call($, 'pm_end', { summary: 'search shipped' })
+  expect(proposed.isEnd).toBe(true)
+  expect(proposed.result).toContain('Proposed ending as Q1')
+  // Proposed again: the same question, brought up to date.
+  await call($, 'pm_end', { summary: 'search shipped, docs too' })
+  const asked = (await kept($, 'project')).questions
+  expect(asked.length).toBe(1)
+  expect(asked[0].text).toContain('search shipped, docs too')
+  expect(asked[0].text).toContain('Still open: n1 Search API, n2 ranking')
+  expect((await say($, 'ok')).context?.join('\n')).toContain('open questions: 1')
+  // Ending takes the human's words, typed after the proposal.
+  expect((await call($, 'pm_end', { summary: 'done', quote: 'yes, end it' })).deny).toContain('quote not found')
+  await say($, '可以结束了，谢谢')
+  const ended = await call($, 'pm_end', { summary: 'search shipped', quote: '可以结束了，谢谢' })
+  expect(ended.isEnd).toBeUndefined()
+  expect(ended.result).toContain('The plan has ended')
+  const project = await kept($, 'project')
+  expect(project.ended.quote).toBe('可以结束了，谢谢')
+  expect(project.questions[0].status).toBe('answered')
+  // No plan in force: the time stays, the [pm] lines stop, the books refuse.
+  const next = await say($, 'something else')
+  expect(next.context).toEqual([expect.stringMatching(/^\[time\] /)])
+  expect((await call($, 'pm_status', {})).deny).toContain('plan ended (search shipped)')
+  expect((await call($, 'pm_plan', { ops: [{ op: 'add', title: 'x' }] })).deny).toContain('plan ended')
+  // A new goal starts a fresh plan.
+  await say($, 'next: ranking v2')
+  expect((await call($, 'pm_init', { goal: 'Ship ranking v2' })).result).toContain('Started the plan')
+  const fresh = await kept($, 'project')
+  expect(fresh.plan.goal).toBe('Ship ranking v2')
+  expect(fresh.ended).toBeUndefined()
+  expect(fresh.questions).toEqual([])
+  expect(await kept($, 'decisions')).toEqual([])
+})
+
+test('/pm end ends the plan for the human, no quote needed', async ($, on) => {
+  await seeded($, on)
+  await call($, 'pm_end', { summary: 'search shipped' })
+  const r = await pm($, 'end shipped, thanks')
+  expect(r.text).toContain('Ended this session')
+  expect(r.context?.[0]).toContain('/pm end: shipped, thanks')
+  const project = await kept($, 'project')
+  expect(project.ended.summary).toBe('shipped, thanks')
+  expect(project.questions[0].status).toBe('answered')
+  expect((await pm($, 'status')).text).toContain('No plan')
+})
+
+test('ending needs a standing proposal, and words the human typed after it', async ($, on) => {
+  await seeded($, on)
+  await say($, 'all good, we are finished here')
+  // No proposal yet: the human's earlier words do not end the books.
+  expect((await call($, 'pm_end', { summary: 'done', quote: 'we are finished here' })).deny).toContain('propose first')
+  await call($, 'pm_end', { summary: 'search shipped' })
+  // Words from before the proposal do not answer it.
+  expect((await call($, 'pm_end', { summary: 'done', quote: 'we are finished here' })).deny).toContain('quote not found')
+  expect((await kept($, 'project')).ended).toBeUndefined()
+  // An answer through /pm answer is passed on, and can then be quoted.
+  const r = await pm($, 'answer Q1 yes, wrap it up')
+  expect(r.context?.[0]).toContain('answered the ending proposal Q1')
+  expect((await call($, 'pm_end', { summary: 'done', quote: 'yes, wrap it up' })).result).toContain('The plan has ended')
+})
+
+test('a reload of the mod does not send the brief again; a new session does', async ($, on) => {
+  await seeded($, on)
+  expect((await say($, 'first')).context?.join('\n')).toContain('<pm-brief>')
+  expect((await say($, 'second')).context?.join('\n')).not.toContain('<pm-brief>')
+  await start($)
+  expect((await say($, 'after a reload')).context?.join('\n')).not.toContain('<pm-brief>')
+  await $.session.end({ reason: 'resume' } as any)
+  expect((await say($, 'after a resume')).context?.join('\n')).toContain('<pm-brief>')
+})
+
+test('a skill\'s result is not stamped, so its text is not dropped', async ($, on) => {
+  engine(on)
+  await start($)
+  await say($, 'hello')
+  CLOCK.ms += 600_000
+  expect((await $.tool.call({ tool: 'Skill', skill: 'x' } as any)).context ?? []).toEqual([])
+  expect((await $.tool.call({ tool: 'Read', file_path: '/a' } as any)).context).toEqual([expect.stringMatching(/^\[time\] /)])
 })

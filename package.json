@@ -1,0 +1,8 @@
+{
+  "name": "pm-runtime",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --import ./test/unit/resolve.mjs --test 'test/unit/*.spec.ts'"
+  }
+}

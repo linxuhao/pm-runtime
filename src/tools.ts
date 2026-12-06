@@ -1,0 +1,217 @@
+// The tools Claude calls to keep the books. Each handler loads `.pm/`, applies one pure
+// operation, saves, logs, and answers a short text. The adapter registers the specs and
+// routes `tool.run` here.
+
+import {
+  addDecision, addQuestion, answerQuestion, appendNote, applyFocus, applyPlanOps, emptyProject,
+  markDone, nodeById, PmError, type FocusOp, type PlanOp, type Project,
+} from './core/model'
+import { findQuote } from './core/quote'
+import { focusPath, renderAllDecisions, renderBrief } from './core/render'
+import type { Store } from './store'
+
+export type ToolName =
+  | 'pm_init' | 'pm_plan' | 'pm_focus' | 'pm_decide' | 'pm_ask' | 'pm_answer'
+  | 'pm_note' | 'pm_log' | 'pm_done' | 'pm_status'
+
+type Spec = { name: ToolName; description: string; inputSchema: Record<string, unknown> }
+
+const str = { type: 'string' }
+const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
+  type: 'object', properties, required, additionalProperties: false,
+})
+
+export const INIT_SPEC: Spec = {
+  name: 'pm_init',
+  description:
+    'Start project bookkeeping in this repository: creates .pm/ with the goal. Call it once the conversation ' +
+    'has become a project with a goal the human stated or agreed to, not for a one-off question.',
+  inputSchema: obj({ goal: str }, ['goal']),
+}
+
+export const SPECS: Spec[] = [
+  {
+    name: 'pm_plan',
+    description:
+      'Change the plan tree, all ops or none. add {title, parent?, intent?, done_when?}; update {id, title?, intent?, ' +
+      'done_when?, state?, parent?} (state: todo, doing, review, blocked; done goes through pm_done); drop {id, why?}; ' +
+      'goal {goal}. Plan changes follow the human: propose them, then record what was agreed.',
+    inputSchema: obj({
+      ops: {
+        type: 'array',
+        minItems: 1,
+        items: {
+          type: 'object',
+          properties: {
+            op: { enum: ['add', 'update', 'drop', 'goal'] },
+            id: str, title: str, parent: { type: ['string', 'null'] }, intent: str, done_when: str,
+            state: { enum: ['todo', 'doing', 'review', 'blocked'] }, why: str, goal: str,
+          },
+          required: ['op'],
+        },
+      },
+    }, ['ops']),
+  },
+  {
+    name: 'pm_focus',
+    description:
+      'Move the focus stack. push {node}: work on a plan node. detour {title, why}: a side task found on the way ' +
+      '(a bug, a missing prerequisite); it becomes a node under the current focus. pop: the top is finished or ' +
+      'paused, return to the one below. switch {node}: the human changed direction; clears the stack.',
+    inputSchema: obj({ op: { enum: ['push', 'detour', 'pop', 'switch'] }, node: str, title: str, why: str, intent: str }, ['op']),
+  },
+  {
+    name: 'pm_decide',
+    description:
+      'Record a decision the HUMAN made (a choice, a rule, an approval, a rejection), right when they make it. ' +
+      'quote: their own words copied verbatim from their message; it is checked against what they typed. ' +
+      'Never record your own conclusions here (use pm_note). supersedes: the id of a decision this one replaces.',
+    inputSchema: obj({ text: str, quote: str, node: str, supersedes: str }, ['text', 'quote']),
+  },
+  {
+    name: 'pm_ask',
+    description: 'Record a question only the human can settle, so it is not lost. Ask it in your reply too.',
+    inputSchema: obj({ text: str, node: str }, ['text']),
+  },
+  {
+    name: 'pm_answer',
+    description:
+      'Record the human\'s answer to an open question (quote: their words, verbatim), or withdraw it ' +
+      '(withdraw: true). An answer that decides something is also recorded as a decision.',
+    inputSchema: obj({ id: str, answer: str, quote: str, withdraw: { type: 'boolean' } }, ['id']),
+  },
+  {
+    name: 'pm_note',
+    description:
+      'Append one line to .pm/notes.md. permanent: design facts that stay true. temporary: what is in flight. ' +
+      'Your own findings and conclusions go here, not in pm_decide.',
+    inputSchema: obj({ section: { enum: ['permanent', 'temporary'] }, text: str }, ['section', 'text']),
+  },
+  {
+    name: 'pm_log',
+    description: 'One line on what this turn did and for which node. Call it in any turn that changed files.',
+    inputSchema: obj({ text: str, node: str }, ['text']),
+  },
+  {
+    name: 'pm_done',
+    description:
+      'Mark a node done. evidence: what shows it is done (a command and its result, a commit, a reviewer\'s ' +
+      'verdict, the human\'s acceptance). Pop it from the focus stack too if it is on top.',
+    inputSchema: obj({ node: str, evidence: str }, ['node', 'evidence']),
+  },
+  {
+    name: 'pm_status',
+    description:
+      'The full picture: goal, plan tree, focus stack, decisions in force, open questions, temporary notes, recent ' +
+      'log. all: true lists every decision. Use it when the per-turn [pm] lines are not enough.',
+    inputSchema: obj({ all: { type: 'boolean' }, log: { type: 'number' } }),
+  },
+]
+
+export type ToolContext = { store: Store; now: string; onChange?: (project: Project) => unknown }
+
+type Input = Record<string, any>
+
+const needQuote = async (store: Store, quote: unknown): Promise<string> => {
+  if (typeof quote !== 'string' || !quote.trim()) throw new PmError('quote is required: the human\'s own words, verbatim')
+  if (!findQuote(quote, await store.prompts())) {
+    throw new PmError(
+      'quote not found in anything the human typed in this project\'s sessions. Copy their words exactly; ' +
+      'if this is your own conclusion, use pm_note; if the human decided outside the session, ask them to type it.',
+    )
+  }
+  return quote.trim()
+}
+
+/** Runs one tool and answers its text. Throws PmError for a refusal the model should read. */
+export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): Promise<string> => {
+  const { store, now } = ctx
+  if (name === 'pm_init') {
+    if (await store.exists()) throw new PmError('.pm/ already exists here; use pm_status')
+    const project = emptyProject(String(input.goal ?? ''))
+    if (!project.plan.goal) throw new PmError('goal must be a non-empty string')
+    await store.init(project)
+    await store.log({ at: now, kind: 'init', text: project.plan.goal })
+    await ctx.onChange?.(project)
+    return 'Created .pm/. Next: build the first plan with the human (pm_plan), then pm_focus push the node to start on.'
+  }
+  const before = await store.load()
+  let after: Project = before
+  let reply: string
+  let log: { kind: string; text: string; node?: string } | undefined
+  switch (name) {
+    case 'pm_plan': {
+      const { plan, added } = applyPlanOps(before.plan, input.ops as PlanOp[], now)
+      after = { ...before, plan }
+      reply = `Plan updated.${added.length ? ` Added ${added.join(', ')}.` : ''}`
+      log = { kind: 'plan', text: (input.ops as PlanOp[]).map(o => JSON.stringify(o)).join(' ') }
+      break
+    }
+    case 'pm_focus': {
+      const r = applyFocus(before, input as FocusOp, now)
+      after = r.project
+      reply = r.message
+      log = { kind: 'focus', text: r.message, node: after.focus.at(-1)?.node }
+      break
+    }
+    case 'pm_decide': {
+      const quote = await needQuote(store, input.quote)
+      const d = addDecision(before, { text: input.text, quote, node: input.node, supersedes: input.supersedes }, now)
+      after = { ...before, decisions: [...before.decisions, d] }
+      reply = `Recorded ${d.id}. Tell the human in one line that you recorded it.`
+      log = { kind: 'decision', text: `${d.id}: ${d.text}`, node: d.node }
+      break
+    }
+    case 'pm_ask': {
+      const q = addQuestion(before, input as { text: string; node?: string }, now)
+      after = { ...before, questions: [...before.questions, q] }
+      reply = `Recorded ${q.id}.`
+      log = { kind: 'question', text: `${q.id}: ${q.text}`, node: q.node }
+      break
+    }
+    case 'pm_answer': {
+      const withdraw = input.withdraw === true
+      if (!withdraw) await needQuote(store, input.quote)
+      after = { ...before, questions: answerQuestion(before.questions, String(input.id), input.answer, now, withdraw) }
+      reply = withdraw ? `Withdrew ${input.id}.` : `Recorded the answer to ${input.id}. If it decides something, pm_decide it too.`
+      log = { kind: 'answer', text: `${input.id}: ${withdraw ? 'withdrawn' : input.answer}` }
+      break
+    }
+    case 'pm_note': {
+      const section = input.section === 'permanent' ? 'permanent' : input.section === 'temporary' ? 'temporary' : undefined
+      if (!section) throw new PmError('section must be permanent or temporary')
+      after = { ...before, notes: appendNote(before.notes, section, String(input.text ?? '')) }
+      reply = 'Noted.'
+      break
+    }
+    case 'pm_log': {
+      if (input.node) nodeById(before.plan, input.node)
+      const text = String(input.text ?? '').trim()
+      if (!text) throw new PmError('text must be a non-empty string')
+      reply = 'Logged.'
+      log = { kind: 'turn', text, node: input.node ?? before.focus.at(-1)?.node }
+      break
+    }
+    case 'pm_done': {
+      const plan = markDone(before.plan, String(input.node), String(input.evidence ?? ''), now)
+      after = { ...before, plan }
+      const onTop = after.focus.at(-1)?.node === input.node
+      reply = `${input.node} is done.${onTop ? ' It is still on top of the focus stack: pm_focus pop.' : ''}`
+      log = { kind: 'done', text: `${input.node}: ${input.evidence}`, node: input.node }
+      break
+    }
+    case 'pm_status': {
+      const recent = await store.readLog(typeof input.log === 'number' ? Math.max(0, Math.min(50, input.log)) : 8)
+      const parts = [renderBrief(before)]
+      if (input.all === true) parts.push('', 'All decisions in force:', renderAllDecisions(before))
+      if (recent.length) parts.push('', 'Recent log:', ...recent.map(l => `- ${l.at.slice(0, 16)} ${l.kind}${l.node ? ` ${l.node}` : ''}: ${l.text}`))
+      return parts.join('\n')
+    }
+    default:
+      throw new PmError(`unknown tool ${name}`)
+  }
+  await store.save(before, after)
+  if (log) await store.log({ at: now, ...log })
+  if (after !== before) await ctx.onChange?.(after)
+  return name === 'pm_focus' || name === 'pm_plan' ? `${reply}\nNow: ${focusPath(after)}` : reply
+}

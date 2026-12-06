@@ -1,0 +1,30 @@
+{
+  "name": "pm-runtime",
+  "version": "0.1.0",
+  "description": "Keeps a long, human-led Claude Code session on plan: a plan tree, a focus stack with detours, the human's decisions, and dispatch to subagents, kept by Claude in .pm/.",
+  "author": {
+    "name": "linxuhao",
+    "url": "https://github.com/linxuhao"
+  },
+  "homepage": "https://github.com/linxuhao/pm-runtime",
+  "repository": "https://github.com/linxuhao/pm-runtime",
+  "license": "MIT",
+  "keywords": [
+    "planning",
+    "project-management",
+    "focus",
+    "long-session",
+    "subagents",
+    "decisions"
+  ],
+  "icon": "./.claude-plugin/icon.png",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "dispatch_nudge_calls": {
+      "type": "number",
+      "title": "Dispatch nudge threshold",
+      "description": "Tool calls in one main-session turn after which pm-runtime suggests dispatching to a worker.",
+      "default": 8
+    }
+  }
+}

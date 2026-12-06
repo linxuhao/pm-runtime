@@ -5,7 +5,8 @@ runtime. The human leads. The main session keeps the plan, the focus and the hum
 decisions. Subagents do the content work. Claude operates the system itself through tools;
 the human never has to type a command (they can, and can see everything in a pane).
 
-Status: r2, 2026-12-06. Approved by the owner and implemented as v0.1.0. Edited in place; no
+Status: r3, 2026-12-06. Approved by the owner; v0.1.0 kept the books in `.pm/` files, v0.2.0
+keeps them with the session. Edited in place; no
 addendum files.
 
 ## 1. Problem
@@ -40,8 +41,8 @@ Goals:
 Non-goals:
 
 - **No autonomy.** No goal pursuit and no "keep going" pressure; the human sets the pace.
-- **No connection to AItelier.** The state is local files. This works like the
-  dsh-director local host (`work.json`, `notes.md`, `questions.json`, `progress.jsonl`).
+- **No connection to AItelier**, and no state shared between sessions. The books belong to
+  one session (§4).
 - No dependency graph, frozen plans, predicates, gates or multi-director coordination.
   A plan here changes whenever the human says so.
 - No rigid procedures for workers. See §6: the system guarantees facts, not steps.
@@ -61,38 +62,42 @@ Exploration done with the human turn by turn, and one-line changes, stay in the 
 session. Otherwise the human feels a layer in the way. The mod nudges and does not block
 (§7).
 
-## 4. State: `.pm/` in the project root
+## 4. State: the session's books
 
-Plain files and the only source of truth. `$.state` and `$.store` are caches. Committed to
-git by default (the plan and the decisions are project material); `.pm/runtime/` is ignored.
+The plan belongs to the session, not to the repository (owner, 2026-12-06: "we enhance the
+session's capacity; limit it to the current session"). Two people's sessions in one repository
+usually do different things, so a shared plan would only make them fight over one focus
+stack.
 
-| File | Content | Writer |
-|---|---|---|
-| `plan.json` | `goal`; `nodes[]`: `{ id, title, parent, state, intent, done_when?, created_at, updated_at }`; `state` ∈ todo, doing, review, done, dropped, blocked | `pm_plan`, `pm_done` |
-| `focus.json` | the focus stack: `[{ node, kind: "plan" \| "detour", why, pushed_at }]`, top = current | `pm_focus` |
-| `decisions.jsonl` | append-only: `{ id, at, text, by: "human", quote, node? }`, or `{ id, at, supersedes, ... }` to replace one | `pm_decide` |
-| `questions.json` | the human's open questions: `{ id, text, node?, status, asked_at, answer?, answered_at? }` | `pm_ask`, `pm_answer` |
-| `notes.md` | design notes in two sections, *Permanent* and *Temporary* (the driver note's split) | `pm_note` |
-| `log.jsonl` | one line per bookkeeping event: turn summary, dispatch, report, review | `pm_log`, hooks |
-| `runtime/` | git-ignored: the session binding, turn counters, the last-injected hash | hooks |
+The books are kept in the engine's session state with `lasts: "transcript"`. A resume or a
+fork brings them back; a compaction carries them; a rewind puts back what stood at that point;
+`/clear` and a new session start without them. There are no files, so no locking, no
+worktree split and no merge conflicts. One value per key, each kept under the engine's limit
+of 100,000 characters (256 values and 400,000 characters per plugin):
+
+| Key | Content |
+|---|---|
+| `project` | `plan` (`goal`; `nodes[]`: `{ id, title, parent, state, intent, done_when?, detour?, evidence? }`, `state` ∈ todo, doing, review, done, dropped, blocked), `focus` (the stack: `[{ node, why, pushed_at }]`, top = current), `questions`, `notes` (Markdown in *Permanent* and *Temporary* sections) |
+| `decisions` | append-only: `{ id, at, text, by: "human", quote?, node?, supersedes? }` |
+| `log` | the last 200 bookkeeping events, each up to 400 characters: turn summaries, dispatches, reports, reviews |
+| `prompts` | the human's own prompts, newest first within the budget, for the quote check |
+| `runtime` | turn counters and the dispatched agents |
 
 Rules:
 
-- **JSON, written only through the tools**, never by `Edit`. Models rewrite Markdown too
-  freely; Anthropic's long-running-agent harness reached the same conclusion. A `tool.call`
-  guard refuses `Edit` and `Write` on `.pm/*.json*` and names the tool to use.
-  `notes.md` is the one free-text file.
-- Writes are atomic: write to a temporary file, then rename. Concurrent sessions on one
-  project serialize through `$.fs` `ifVersion`.
+- **Written only through the tools.** The model sees the books only as the pin, the brief and
+  tool answers. There is no file to hand-edit.
 - **A decision carries a verbatim `quote` from a human prompt.** `pm_decide` checks the
-  quote against the prompts it saw at `prompt.submit` in this session and refuses one that
-  does not match. "The human decided X" can then never be the model's invention. A decision
-  the human states outside the session is recorded by the human, through the pane or the
-  `/pm decide` command.
-- No `.pm/` directory means the mod stays inactive: no injection, no method section, and
-  only `pm_init` is registered. Claude proposes it when the conversation turns into a project.
-  `pm_init` registers the other tools and answers with the method text, because the system
-  prompt of a running thread does not change until the next compaction.
+  quote against the prompts kept from `prompt.submit` (only human origins: composer, bridge,
+  sdk) and refuses one that does not match. "The human decided X" can then never be the
+  model's invention. The human can record a decision without a quote through `/pm decide`.
+- If the plan and notes outgrow a value, the tools refuse the write and ask Claude to drop
+  settled nodes or trim the temporary notes. The log and the prompts roll over.
+- A session without a plan stays inactive: no injection, no method section, and only
+  `pm_init` is registered. Claude proposes it when the conversation turns into a piece of
+  work. `pm_init` registers the other tools and answers with the method text, because the
+  system prompt of a running thread does not change until the next compaction. A resume that
+  brings the books back registers them again.
 - Subagents are not offered the `pm_*` tools (`tool.offer`). Workers report in prose, and the
   PM keeps the books.
 
@@ -103,7 +108,7 @@ Kept few and coarse; each tool description is a short paragraph.
 
 | Tool | Does |
 |---|---|
-| `pm_init(goal)` | creates `.pm/` with the goal; the first plan is built with the human through `pm_plan` |
+| `pm_init(goal)` | starts the session's plan with the goal; the first plan is built with the human through `pm_plan` |
 | `pm_plan(ops[])` | add, retitle, move, re-intent, drop or block nodes; an atomic batch |
 | `pm_focus(op)` | `push` a plan node or a **detour** (with `why`); `pop` back; `switch`. A pop names what the session returns to |
 | `pm_decide(text, quote, node?, supersedes?)` | records a human decision (§4) |
@@ -138,14 +143,13 @@ lines:
 The last line carries the collaborative part. Claude does not decide alone that something
 is off-plan. It names the drift and lets the human choose.
 
-**c. After compaction, `/clear` and resume: the full brief.** At `session.compact` the mod
-adds to the compaction instructions "keep the pm focus path and the last pm_log". After
-compaction it appends the brief: the goal, a compressed tree, the focus stack, all decisions
-in force (capped, with the count and `pm_status` for the rest), the open questions and the
-Temporary notes. It is appended with `$.session.append({ type: "user" })` as a new row at the
-end, so the sent prefix is untouched. A `classic.SessionStart` hook matching
-`compact|clear|resume` is the fallback where the mod event does not fire. Both paths are
-covered by tests.
+**c. After start, a resume and compaction: the full brief.** The first human prompt of a
+process, and the first after a resume, carries the brief in place of the pin: the goal, a
+compressed tree, the focus stack, the decisions in force (the last 30, with the count and
+`pm_status` for the rest), the open questions and the Temporary notes. At `session.compact`
+the mod appends the same brief as the last message of the compacted conversation, so the
+model reads it on the very next request, even when the compaction came mid-turn. `/clear`
+starts a session without a plan, so it has no brief. The engine tests cover both paths.
 
 **d. Subagents: binding context, not a procedure.** The PM writes the worker's prompt in its
 own words: intent, suggested approach, what to watch for. Writing a good brief for the
@@ -201,7 +205,7 @@ human. They are never applied automatically.
 ## 8. What the human sees
 
 - **Pane** (`$.ui.open`): the plan tree with states, the focus stack, decisions, open
-  questions and the last log lines. Live; it redraws from `$.state`, which mirrors `.pm/`.
+  questions and the last log lines. Live; it redraws from a `$.state` view of the books.
   Buttons: answer a question, record a decision, pop the focus.
 - **Band above the prompt:** one line with the focus path.
 - **`/pm` command:** `status`, `decide <text>`, `answer <id> <text>`, `review`, `doctor`.
@@ -236,7 +240,7 @@ between releases. A port to classic settings hooks would rewrite only the adapte
 | Phase | Delivers | Verified by |
 |---|---|---|
 | 0. Spike | the risky API assumptions: `tool.call` rewrite of an Agent prompt, `prompt.submit` context, `session.compact` and the append after it, `agent.report`, `$.fs` atomic write | one throwaway mod, each assumption a passing `claude plugin test` plus one live session check |
-| 1. Core + tools | `.pm/` model, the 9 tools, the quote check, the `.pm` edit guard | unit tests on the core; tool tests |
+| 1. Core + tools | the state model, the tools, the quote check | unit tests on the core; tool tests |
 | 2. Context | method section, per-turn pin, brief after compaction, `/pm doctor` | tests measuring pin ≤ 6 lines and brief size; a live session forced through `/compact` keeps the focus and decisions |
 | 3. Dispatch | worker and reviewer types, `<pm-context>` injection, `agent.report` logging, nudges | a test that the PM's prompt is kept and the block appended; a live dispatch |
 | 4. UI | pane, band, `/pm` commands | UI tests on terminal and desktop surfaces |
@@ -249,7 +253,8 @@ Approved by the owner 2026-12-06, with every proposed default:
 1. The end-of-turn check is a nudge, never a block (§7).
 2. Claude records a decision itself when the human states one, with the quote check (§4),
    and says in one line that it recorded it. The human does not confirm each one.
-3. `.pm/` is committed to git, except `runtime/`.
+3. ~~`.pm/` committed to git~~. Superseded the same day (v0.2.0): the books belong to the
+   session, not the repository (§4).
 4. The dispatch nudge fires at N = 8 tool calls on one node in one turn. It is a `userConfig`
    option.
 

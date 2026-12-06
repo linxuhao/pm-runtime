@@ -4,27 +4,20 @@
 import { expect, test } from 'claude-code/testing'
 
 const ROOT = '/work/repo'
+// What the plugin last kept with the transcript, by key, as seen beneath it.
+const KEPT = new Map<string, unknown>()
+const kept = async (_$: any, key: string) => KEPT.get(key) as any
 const T = (name: string) => `mcp__pm-runtime__${name}`
 
-/** An in-memory disk and the engine's answers a session needs. */
+/** The engine's answers a session needs; $.state is the kit's own. */
 function engine(on: any) {
-  const files = new Map<string, string>()
+  KEPT.clear()
+  on('state.set', (_: any, e: any, next: any) => {
+    if (e.plugin === 'pm-runtime') KEPT.set(e.key, e.value)
+    return next(e)
+  })
   const tools: string[] = []
   const commands: string[] = []
-  const enoent = (path: string) => ({ deny: `ENOENT: no such file: ${path}` })
-  on('session.cwd', () => ({ value: ROOT }))
-  on('vcs.detect', () => ({ vcs: 'git', root: ROOT, mainRoot: ROOT, revision: null, branch: 'main', defaultBranch: 'main', remote: null }))
-  on('fs.read', (_: any, e: any) => (files.has(e.path) ? { value: files.get(e.path) } : enoent(e.path)))
-  on('fs.write', (_: any, e: any) => {
-    files.set(e.path, e.text)
-    return { value: undefined }
-  })
-  on('fs.rename', (_: any, e: any) => {
-    if (!files.has(e.from)) return enoent(e.from)
-    files.set(e.to, files.get(e.from)!)
-    files.delete(e.from)
-    return { value: undefined }
-  })
   on('tool.register', (_: any, e: any) => {
     tools.push(e.name)
     return { value: { name: T(e.name) } }
@@ -45,7 +38,7 @@ function engine(on: any) {
   on('agent.report', (_: any, e: any) => ({ text: e.text }))
   on('turn.start', (_: any, e: any) => e)
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
-  return { files, tools, commands, seen }
+  return { tools, commands, seen }
 }
 
 const start = ($: any) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
@@ -61,15 +54,14 @@ async function seeded($: any, on: any) {
   return disk
 }
 
-test('without .pm/ only pm_init and /pm are registered; pm_init creates .pm/ and the rest of the tools', async ($, on) => {
+test('before pm_init only pm_init and /pm are registered; pm_init starts the plan and registers the rest', async ($, on) => {
   const disk = engine(on)
   await start($)
   expect(disk.tools).toEqual(['pm_init'])
   expect(disk.commands).toEqual(['pm'])
   const ran = await call($, 'pm_init', { goal: 'Ship search' })
   expect(JSON.stringify(ran)).toContain('Working as the project')
-  expect(disk.files.has(`${ROOT}/.pm/plan.json`)).toBe(true)
-  expect(disk.files.get(`${ROOT}/.pm/.gitignore`)).toBe('runtime/\n')
+  expect((await kept($, 'project')).plan.goal).toBe('Ship search')
   expect(disk.tools).toContain('pm_focus')
 })
 
@@ -86,26 +78,20 @@ test('the first human prompt carries the brief and the pin; the next one only th
 })
 
 test('a prompt that is not the human\'s gets no pin and is not kept as a quote source', async ($, on) => {
-  const disk = await seeded($, on)
+  await seeded($, on)
   const r = await $.prompt.submit({ text: 'task done', wait: false, origin: { kind: 'task-notification' } } as any)
   expect(r.context ?? []).toEqual([])
-  expect(disk.files.get(`${ROOT}/.pm/runtime/prompts.jsonl`) ?? '').not.toContain('task done')
+  expect(JSON.stringify((await kept($, 'prompts')) ?? [])).not.toContain('task done')
 })
 
 test('a decision needs the human\'s own words', async ($, on) => {
-  const disk = await seeded($, on)
+  await seeded($, on)
   await say($, '就用 SQLite，不要 Postgres')
   const ok = await call($, 'pm_decide', { text: 'SQLite, not Postgres', quote: '就用SQLite，不要Postgres' })
   expect(JSON.stringify(ok)).toContain('Recorded D1')
   const bad = await call($, 'pm_decide', { text: 'use Redis', quote: 'use Redis' })
   expect(JSON.stringify(bad)).toContain('quote not found')
-  expect(disk.files.get(`${ROOT}/.pm/decisions.jsonl`)!.trim().split('\n').length).toBe(1)
-})
-
-test('editing .pm/ state by hand is refused', async ($, on) => {
-  await seeded($, on)
-  const r = await $.tool.call({ tool: 'Edit', file_path: `${ROOT}/.pm/plan.json`, old_string: 'a', new_string: 'b' } as any)
-  expect(JSON.stringify(r)).toContain('pm_* tools')
+  expect((await kept($, 'decisions')).length).toBe(1)
 })
 
 test('a worker dispatch keeps the PM\'s prompt and appends <pm-context>; its report moves the node to review', async ($, on) => {
@@ -119,8 +105,8 @@ test('a worker dispatch keeps the PM\'s prompt and appends <pm-context>; its rep
   expect(seen).toContain('Node n2: ranking')
   expect(seen).toContain('D1 (n1): p95 budget is 50ms')
   await $.agent.report({ agentId: 'a1', subagentType: 'pm-runtime:worker', provider: { kind: 'plugin', name: 'pm-runtime' }, status: 'completed', text: 'p95 now 41ms; commit abc123' } as any)
-  expect(disk.files.get(`${ROOT}/.pm/plan.json`)).toContain('"state": "review"')
-  expect(disk.files.get(`${ROOT}/.pm/log.jsonl`)).toContain('p95 now 41ms')
+  expect((await kept($, 'project')).plan.nodes.find((n: any) => n.id === 'n2').state).toBe('review')
+  expect(JSON.stringify(await kept($, 'log'))).toContain('p95 now 41ms')
 })
 
 test('a compaction ends with the brief', async ($, on) => {

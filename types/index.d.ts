@@ -8,6 +8,14 @@ export type PmView = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'pm-runtime': { view: Shaped<PmView | null> }
+    'pm-runtime': {
+      view: Shaped<PmView | null>
+      /** The session's books, kept with the transcript; src/store.ts and src/core/model.ts give their shapes. */
+      project: any
+      decisions: any
+      log: any
+      prompts: any
+      runtime: any
+    }
   }
 }

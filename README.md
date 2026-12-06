@@ -27,8 +27,8 @@ command.
   it is a new node, a detour or a change of plan.
 - The first prompt of a session, and the first after `/clear` or a resume, carries the full
   brief. A compaction ends with the brief too, so the plan and the decisions survive it.
-- The method (how to work as the PM) is one system-prompt section, sent only where `.pm/`
-  exists.
+- The method (how to work as the PM) is one system-prompt section, sent only once the
+  session has a plan.
 - When Claude dispatches a worker, it writes the brief in its own words. pm-runtime
   appends a `<pm-context>` block with the node, the decisions in force and the open
   questions. These are facts, not a procedure: the worker chooses its own approach and
@@ -60,9 +60,9 @@ early access, so run `/pm doctor` after an update to see which hooks fired.
 
 ## Use
 
-In a repository, tell Claude what you are building. Once there is a goal, Claude calls
-`pm_init`, which creates `.pm/`. It then builds the first plan with you. From then on, talk
-as usual.
+Tell Claude what you are building. Once there is a goal, Claude calls `pm_init`, which
+starts this session's plan. It then builds the first plan with you. From then on, talk as
+usual.
 
 | You type | What happens |
 |---|---|
@@ -84,24 +84,26 @@ in settings.
 
 ## What it stores, and where
 
-Everything stays in the project, under `.pm/`:
+The plan belongs to **the session**, not to the repository. pm-runtime makes one long session
+stronger. It is not a project tracker shared between sessions. The books (plan, focus stack,
+decisions, questions, notes, a log of up to 200 lines, and the prompts you typed, which are
+used only to check decision quotes) are kept with the conversation, in Claude Code's session
+state:
 
-| File | Content |
-|---|---|
-| `plan.json` | goal and plan tree |
-| `focus.json` | the focus stack |
-| `decisions.jsonl` | the human's decisions, append-only |
-| `questions.json` | questions for the human |
-| `notes.md` | notes in a *Permanent* and a *Temporary* section |
-| `log.jsonl` | what each turn served, dispatches, reports (last 2000 lines) |
-| `runtime/` | git-ignored: the last 200 prompts you typed (to check decision quotes), turn counters, the dispatched agents |
+- a resume or a fork brings them back, and a compaction carries them;
+- a rewind puts back the plan as it stood at that point;
+- `/clear` and a new session start without a plan.
 
-Commit `.pm/` with the project. Its `.gitignore` keeps `runtime/` out. The JSON files are
-written only through the tools; a hand edit through Claude's Edit or Write is refused.
+Two sessions in one repository, or two people's sessions, never share a plan or overwrite
+each other's. Nothing is written into your repository.
+
+Each kept value stays under the engine's limit of 100,000 characters. The log and the kept
+prompts roll over. If the plan and notes outgrow it, the tools say so and ask Claude to drop
+settled nodes or trim the temporary notes.
 
 pm-runtime makes **no network requests and no model calls** of its own, and sends nothing
-anywhere. The prompts it keeps in `.pm/runtime/prompts.jsonl` stay on your disk and are
-used only to check the quote of a decision. Delete that file at any time.
+anywhere. Its state is in the session's transcript on your disk, like the rest of the
+conversation.
 
 ## Develop
 

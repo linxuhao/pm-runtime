@@ -6,7 +6,7 @@ import { focusPath } from './core/render'
 
 export const PANE_ID = 'pm-runtime'
 
-// The pane and the band draw from this; `.pm/` stays the source of truth.
+// The pane and the band draw from this mirror of the session's books.
 const viewAtom = atom({ plugin: 'pm-runtime', key: 'view' } as const, null as View | null, { shape: 'view-1' })
 
 export type View = {
@@ -61,7 +61,7 @@ export async function drawBand($: any, e: any, next: any) {
 export async function drawPane($: any, e: any) {
   const v: View | null = await read($, viewAtom)
   const { Box, Text } = $.ui.resolve(e)
-  if (!v) return <Text dimColor>No .pm/ in this project yet.</Text>
+  if (!v) return <Text dimColor>No plan in this session yet.</Text>
   return (
     <Box flexDirection="column">
       <Text bold>{v.goal}</Text>

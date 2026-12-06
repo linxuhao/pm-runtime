@@ -1,4 +1,4 @@
-// The tools Claude calls to keep the books. Each handler loads `.pm/`, applies one pure
+// The tools Claude calls to keep the books. Each handler loads the session's books, applies one pure
 // operation, saves, logs, and answers a short text. The adapter registers the specs and
 // routes `tool.run` here.
 
@@ -24,8 +24,9 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 export const INIT_SPEC: Spec = {
   name: 'pm_init',
   description:
-    'Start project bookkeeping in this repository: creates .pm/ with the goal. Call it once the conversation ' +
-    'has become a project with a goal the human stated or agreed to, not for a one-off question.',
+    'Start this session\'s plan with its goal. Call it once the conversation has become a piece of work ' +
+    'with a goal the human stated or agreed to, not for a one-off question. The plan lasts as long as the ' +
+    'session: a resume brings it back, /clear starts without it.',
   inputSchema: obj({ goal: str }, ['goal']),
 }
 
@@ -83,7 +84,7 @@ export const SPECS: Spec[] = [
   {
     name: 'pm_note',
     description:
-      'Append one line to .pm/notes.md. permanent: design facts that stay true. temporary: what is in flight. ' +
+      'Append one line to the session\'s notes. permanent: design facts that stay true. temporary: what is in flight. ' +
       'Your own findings and conclusions go here, not in pm_decide.',
     inputSchema: obj({ section: { enum: ['permanent', 'temporary'] }, text: str }, ['section', 'text']),
   },
@@ -116,7 +117,7 @@ const needQuote = async (store: Store, quote: unknown): Promise<string> => {
   if (typeof quote !== 'string' || !quote.trim()) throw new PmError('quote is required: the human\'s own words, verbatim')
   if (!findQuote(quote, await store.prompts())) {
     throw new PmError(
-      'quote not found in anything the human typed in this project\'s sessions. Copy their words exactly; ' +
+      'quote not found in anything the human typed in this session. Copy their words exactly; ' +
       'if this is your own conclusion, use pm_note; if the human decided outside the session, ask them to type it.',
     )
   }
@@ -127,13 +128,13 @@ const needQuote = async (store: Store, quote: unknown): Promise<string> => {
 export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): Promise<string> => {
   const { store, now } = ctx
   if (name === 'pm_init') {
-    if (await store.exists()) throw new PmError('.pm/ already exists here; use pm_status')
+    if (await store.exists()) throw new PmError('this session already has a plan; use pm_status')
     const project = emptyProject(String(input.goal ?? ''))
     if (!project.plan.goal) throw new PmError('goal must be a non-empty string')
     await store.init(project)
     await store.log({ at: now, kind: 'init', text: project.plan.goal })
     await ctx.onChange?.(project)
-    return 'Created .pm/. Next: build the first plan with the human (pm_plan), then pm_focus push the node to start on.'
+    return 'Started the plan. Next: build the first plan with the human (pm_plan), then pm_focus push the node to start on.'
   }
   const before = await store.load()
   let after: Project = before

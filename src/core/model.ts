@@ -1,5 +1,5 @@
 // The state of one project and the pure operations on it. No I/O here: the store
-// (src/store.ts) reads and writes `.pm/`, the adapter (hooks/register.ts) wires events.
+// (src/store.ts) keeps the books with the session, the adapter (hooks/register.ts) wires events.
 
 export const NODE_STATES = ['todo', 'doing', 'review', 'done', 'dropped', 'blocked'] as const
 export type NodeState = (typeof NODE_STATES)[number]

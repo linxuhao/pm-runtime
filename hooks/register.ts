@@ -5,7 +5,7 @@ import type { Register } from 'claude-code'
 import { nodeById, PmError, type Project } from '../src/core/model'
 import { focusPath, renderBrief, renderPin, renderPmContext } from '../src/core/render'
 import { METHOD } from '../src/method'
-import { Store, type Fs } from '../src/store'
+import { Store, type Key } from '../src/store'
 import { INIT_SPEC, runTool, SPECS, type ToolName } from '../src/tools'
 import { drawBand, drawPane, PANE_ID, publishView } from '../src/ui'
 
@@ -14,11 +14,17 @@ const WORKER = `${PLUGIN}:worker`
 const REVIEWER = `${PLUGIN}:reviewer`
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit'])
 const HUMAN_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
-const PM_FILE = /(^|\/)\.pm\/[^/]+\.(json|jsonl)$/
+
+// The session's books, kept with the transcript (see src/store.ts). Literal refs: the
+// validator lists every value a module reads and writes.
+const PROJECT = { plugin: 'pm-runtime', key: 'project' } as const
+const DECISIONS = { plugin: 'pm-runtime', key: 'decisions' } as const
+const LOG = { plugin: 'pm-runtime', key: 'log' } as const
+const PROMPTS = { plugin: 'pm-runtime', key: 'prompts' } as const
+const RUNTIME = { plugin: 'pm-runtime', key: 'runtime' } as const
 
 // Module state: a reload starts it over, which costs one extra brief, nothing more.
 const S = {
-  root: undefined as string | undefined,
   briefNext: true,
   toolsRegistered: false,
   turn: { tools: 0, edits: 0, logged: false, dispatched: false },
@@ -35,44 +41,29 @@ function now() {
   return new Date().toISOString()
 }
 
-/** The project root: the version-controlled copy holding the session's folder, else that folder. */
-async function rootOf($: any): Promise<string> {
-  if (S.root) return S.root
-  const cwd: string = await $.session.cwd()
-  let top = cwd
-  try {
-    const copy = await $.vcs.detect({ path: cwd })
-    if (copy?.root) top = copy.root
-  } catch {
-    // no version control: the session's folder is the project
+async function getKept($: any, key: Key): Promise<unknown> {
+  switch (key) {
+    case 'project': return (await $.state.get(PROJECT)).value
+    case 'decisions': return (await $.state.get(DECISIONS)).value
+    case 'log': return (await $.state.get(LOG)).value
+    case 'prompts': return (await $.state.get(PROMPTS)).value
+    case 'runtime': return (await $.state.get(RUNTIME)).value
   }
-  S.root = top
-  return top
+}
+
+async function setKept($: any, key: Key, value: any): Promise<void> {
+  switch (key) {
+    case 'project': await $.state.set(PROJECT, value, { lasts: 'transcript' }); break
+    case 'decisions': await $.state.set(DECISIONS, value, { lasts: 'transcript' }); break
+    case 'log': await $.state.set(LOG, value, { lasts: 'transcript' }); break
+    case 'prompts': await $.state.set(PROMPTS, value, { lasts: 'transcript' }); break
+    case 'runtime': await $.state.set(RUNTIME, value, { lasts: 'transcript' }); break
+  }
 }
 
 /** A store over this dispatch's $ (a $ is not kept past its hook). */
 async function ensure($: any): Promise<Store> {
-  const root = await rootOf($)
-  const fs: Fs = {
-    read: async path => {
-      try {
-        return await $.fs.read(path)
-      } catch (error) {
-        const code = (error as { code?: string })?.code
-        const msg = String((error as Error)?.message ?? error)
-        if (code === 'ENOENT' || /ENOENT|no such file|not found|missing|does not exist/i.test(msg)) return undefined
-        throw error
-      }
-    },
-    // A whole-file replace: a temporary file in the project root, then one rename,
-    // which also creates .pm/ and its directories.
-    write: async (path, text) => {
-      const tmp = `${root}/.pm-write-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`
-      await $.fs.write(tmp, text)
-      await $.fs.rename(tmp, path)
-    },
-  }
-  return new Store(fs, root)
+  return new Store({ get: key => getKept($, key), set: (key, value) => setKept($, key, value) })
 }
 
 async function load($: any): Promise<Project | undefined> {
@@ -122,6 +113,10 @@ export const register: Register = (on, options) => {
     count('session.load')
     const ran = await next(e)
     S.briefNext = true
+    // A resume brings the kept books back: offer the tools again if they came.
+    const project = await load($).catch(() => undefined)
+    if (project) await registerTools($)
+    await publish($, project)
     return ran
   })
 
@@ -204,15 +199,9 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // .pm/*.json(l) is written by the tools alone.
+  // Counts the main session's work for the end-of-turn check, and appends <pm-context> to a dispatch.
   on('tool.call', async ($, e, next) => {
     const input = e as Record<string, unknown>
-    if (EDIT_TOOLS.has(String(e.tool))) {
-      const path = String(input.file_path ?? input.notebook_path ?? '')
-      if (PM_FILE.test(path)) {
-        return { deny: `${PLUGIN}: .pm/ state is written through the pm_* tools (pm_plan, pm_focus, pm_decide, ...), not by editing the file.` }
-      }
-    }
     if (!e.agentId) {
       turn.tools += 1
       if (EDIT_TOOLS.has(String(e.tool))) turn.edits += 1
@@ -306,8 +295,7 @@ export const register: Register = (on, options) => {
       const lines = [
         `pm-runtime doctor`,
         `Claude Code: ${version?.version ?? 'unknown'}`,
-        `project root: ${S.root ?? '(not resolved)'}`,
-        `.pm/: ${(await s.exists()) ? 'present' : 'absent (pm_init starts it)'}`,
+        `plan in this session: ${(await s.exists()) ? 'yes' : 'no (pm_init starts one)'}`,
         `tools registered: ${S.toolsRegistered ? 'all' : 'pm_init only'}`,
         'hooks fired since this load:',
         ...Object.entries(fired).sort().map(([k, v]) => `  ${k}: ${v}`),
@@ -316,7 +304,7 @@ export const register: Register = (on, options) => {
       ]
       return { text: lines.join('\n') }
     }
-    if (!(await s.exists())) return { text: 'No .pm/ in this project yet. Ask Claude to start one (pm_init) once there is a goal.' }
+    if (!(await s.exists())) return { text: 'No plan in this session yet. Ask Claude to start one (pm_init) once there is a goal.' }
     if (verb === 'open') {
       await $.ui.open({ id: PANE_ID, title: 'pm-runtime' })
       return { text: 'Opened the pm pane.' }

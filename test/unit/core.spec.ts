@@ -6,17 +6,20 @@ import assert from 'node:assert/strict'
 import { appendNote, applyFocus, applyPlanOps, emptyProject, noteSection, PmError } from '../../src/core/model'
 import { findQuote } from '../../src/core/quote'
 import { PIN_MAX_LINES, renderBrief, renderPin, renderPmContext } from '../../src/core/render'
-import { Store, type Fs } from '../../src/store'
+import { Store, VALUE_MAX, type Backend, type Key } from '../../src/store'
 import { runTool } from '../../src/tools'
 
 const NOW = '2026-12-06T02:00:00Z'
 
-export const memFs = (): Fs & { files: Map<string, string> } => {
-  const files = new Map<string, string>()
+export const memBackend = (): Backend & { kept: Map<Key, unknown> } => {
+  const kept = new Map<Key, unknown>()
   return {
-    files,
-    read: async p => files.get(p),
-    write: async (p, t) => void files.set(p, t),
+    kept,
+    get: async k => structuredClone(kept.get(k)),
+    set: async (k, v) => {
+      if (JSON.stringify(v).length > 100_000) throw new Error('the engine refuses a value over 100,000 characters')
+      kept.set(k, structuredClone(v))
+    },
   }
 }
 
@@ -96,12 +99,11 @@ test('pm-context carries the node, the binding decisions and the open questions,
 })
 
 test('tools: init, plan, focus, decide with a real quote, refuse an invented one, done', async () => {
-  const fs = memFs()
-  const store = new Store(fs, '/repo')
+  const backend = memBackend()
+  const store = new Store(backend)
   const ctx = { store, now: NOW }
   await assert.rejects(runTool('pm_status', {}, ctx), /pm_init/)
   await runTool('pm_init', { goal: 'Ship search' }, ctx)
-  assert.equal(fs.files.get('/repo/.pm/.gitignore'), 'runtime/\n')
   await runTool('pm_plan', { ops: [{ op: 'add', title: 'Search API' }] }, ctx)
   assert.match(await runTool('pm_focus', { op: 'push', node: 'n1' }, ctx), /Now: Search API/)
   await store.rememberPrompt('Let us use SQLite, not Postgres.', NOW)
@@ -109,8 +111,7 @@ test('tools: init, plan, focus, decide with a real quote, refuse an invented one
   await assert.rejects(runTool('pm_decide', { text: 'use Redis', quote: 'use Redis' }, ctx), /quote not found/)
   await assert.rejects(runTool('pm_done', { node: 'n1', evidence: ' ' }, ctx), /evidence/)
   assert.match(await runTool('pm_done', { node: 'n1', evidence: 'bench 41ms' }, ctx), /still on top/)
-  const decisions = fs.files.get('/repo/.pm/decisions.jsonl')!.trim().split('\n')
-  assert.equal(decisions.length, 1)
+  assert.equal((backend.kept.get('decisions') as unknown[]).length, 1)
   const status = await runTool('pm_status', {}, ctx)
   assert.match(status, /\[x\] n1 Search API/)
   assert.match(status, /D1: SQLite, not Postgres/)
@@ -124,4 +125,19 @@ test('the brief folds a settled subtree', () => {
   const brief = renderBrief(p)
   assert.match(brief, /\[x\] n1 Search API\n  … 1 settled/)
   assert.doesNotMatch(brief, /ranking/)
+})
+
+test('the kept values stay under the engine\'s per-value limit', async () => {
+  const backend = memBackend()
+  const store = new Store(backend)
+  await runTool('pm_init', { goal: 'g' }, { store, now: NOW })
+  for (let i = 0; i < 400; i += 1) await store.rememberPrompt('x'.repeat(3000), NOW)
+  for (let i = 0; i < 400; i += 1) await store.log({ at: NOW, kind: 'turn', text: 'y'.repeat(1000) })
+  assert.ok(JSON.stringify(backend.kept.get('prompts')).length <= VALUE_MAX)
+  assert.ok(JSON.stringify(backend.kept.get('log')).length <= VALUE_MAX)
+  assert.equal((await store.prompts()).length > 0, true)
+  const big = 'z'.repeat(2000)
+  await assert.rejects(async () => {
+    for (let i = 0; i < 60; i += 1) await runTool('pm_note', { section: 'temporary', text: big }, { store, now: NOW })
+  }, /trim the temporary notes/)
 })

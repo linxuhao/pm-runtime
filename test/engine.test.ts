@@ -172,6 +172,20 @@ test('a report from an agent the runtime did not dispatch moves no node; a faile
   expect((await say($, 'status?')).context?.join('\n')).toContain('worker a1 on n2 failed')
 })
 
+test('a report and a PM write that arrive together both land', async ($, on) => {
+  await seeded($, on)
+  await spawn($, 'Profile the ranker.')
+  await Promise.all([
+    report($, 'a1', 'completed', 'done, p95 41ms'),
+    call($, 'pm_plan', { ops: [{ op: 'add', title: 'docs' }] }),
+    call($, 'pm_note', { section: 'temporary', text: 'bench on CI' }),
+  ])
+  const p = await kept($, 'project')
+  expect(p.plan.nodes.find((n: any) => n.id === 'n2').state).toBe('review')
+  expect(p.plan.nodes.some((n: any) => n.title === 'docs')).toBe(true)
+  expect(p.notes).toContain('bench on CI')
+})
+
 test('a subagent calling a pm tool is refused, and the books are unchanged', async ($, on) => {
   await seeded($, on)
   const r = await $.tool.run({ tool: T('pm_plan'), agentId: 'a1', ops: [{ op: 'add', title: 'sneaky' }] } as any)
@@ -241,6 +255,22 @@ test('/pm prints the brief, records a human decision without a quote, and answer
   expect(doctor.text).toContain('plan in this session: yes')
   expect(doctor.text).toContain('compactions: 0')
   expect((await pm($, 'answer Q9 nope')).text).toContain('Q9 is not an open question')
+})
+
+test('every tool answers plain text, the shape the engine accepts for a plugin tool', async ($, on) => {
+  engine(on)
+  await start($)
+  const results = [
+    await call($, 'pm_init', { goal: 'Ship search' }),
+    await call($, 'pm_plan', { ops: [{ op: 'add', title: 'Search API' }] }),
+    await call($, 'pm_focus', { op: 'push', node: 'n1' }),
+    await call($, 'pm_note', { section: 'permanent', text: 'BM25' }),
+    await call($, 'pm_ask', { text: 'which bench?' }),
+    await call($, 'pm_log', { text: 'did a thing' }),
+    await call($, 'pm_done', { node: 'n1', evidence: 'tests pass' }),
+    await call($, 'pm_status', {}),
+  ]
+  for (const r of results) expect(typeof (r as any).result).toBe('string')
 })
 
 test('the band shows the focus path and the pane the plan, on every surface', async ($, on) => {

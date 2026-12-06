@@ -20,12 +20,11 @@ export type View = {
 const MARK: Record<string, string> = { todo: '○', doing: '▶', review: '?', done: '✓', dropped: '–', blocked: '!' }
 
 export const toView = (project: Project): View => {
-  const stack = new Set(project.focus.map(f => f.node))
   const top = project.focus.at(-1)?.node
   const tree: View['tree'] = []
   const walk = (parent: string | null, depth: number) => {
     for (const n of children(project.plan, parent)) {
-      tree.push({ depth, mark: MARK[n.state] ?? '?', label: `${n.id} ${n.title}${n.detour ? ' (detour)' : ''}`, isFocus: n.id === top || (stack.has(n.id) && false) })
+      tree.push({ depth, mark: MARK[n.state] ?? '?', label: `${n.id} ${n.title}${n.detour ? ' (detour)' : ''}`, isFocus: n.id === top })
       walk(n.id, depth + 1)
     }
   }

@@ -36,6 +36,19 @@ const S = {
   nudges: [] as string[],
   fired: {} as Record<string, number>,
   early: [] as { at: string; text: string }[],
+  /** The tail of the queue every read-modify-write of the books runs on. */
+  chain: Promise.resolve() as Promise<unknown>,
+}
+
+/**
+ * Runs writes to the books one after another. A worker's report can arrive while the PM's
+ * own tool call is between its load and its save; each would lose the other's change.
+ * Never nest: a serial body must not call serial again.
+ */
+function serial<T>(fn: () => Promise<T>): Promise<T> {
+  const run = S.chain.then(fn, fn)
+  S.chain = run.catch(() => undefined)
+  return run
 }
 
 function count(name: string) {
@@ -88,6 +101,27 @@ async function registerTools($: any) {
     await $.tool.register({ ...spec, isDeferred: false, ...(spec.name === 'pm_status' ? { isReadOnly: true } : {}) })
   }
   S.toolsRegistered = true
+}
+
+/** Logs a worker's or reviewer's report and moves a completed worker's own node to review. */
+async function recordReport($: any, s: Store, e: { agentId: string; subagentType: string; status: string; text: string }) {
+  const rt = await s.runtime()
+  // Only the agent's own dispatch says which node it served; a guess would move the wrong node.
+  const node = rt.dispatches[e.agentId]
+  const first = (e.text || `(${e.status}, no report)`).replace(/\s+/g, ' ').slice(0, 400)
+  await s.log({ at: now(), kind: e.subagentType === WORKER ? 'report' : 'review', text: `${e.agentId} ${e.status}: ${first}${node ? '' : ' (node unknown)'}`, node })
+  if (node) {
+    const { [e.agentId]: _done, ...rest } = rt.dispatches
+    await s.saveRuntime({ ...(await s.runtime()), dispatches: rest })
+  }
+  if (e.status !== 'completed') S.nudges.push(`the ${e.subagentType === WORKER ? 'worker' : 'reviewer'} ${e.agentId}${node ? ` on ${node}` : ''} ${e.status}: read what it wrote and decide with the human`)
+  if (e.subagentType === WORKER && node && e.status === 'completed') {
+    const project = await s.load()
+    const n = project.plan.nodes.find(x => x.id === node)
+    if (n && (n.state === 'doing' || n.state === 'todo')) {
+      await runTool('pm_plan', { ops: [{ op: 'update', id: node, state: 'review' }] }, { store: s, now: now(), onChange: p => publish($, p) })
+    }
+  }
 }
 
 /** The compaction brief: the books, the last few log lines, and the human's last words. */
@@ -166,12 +200,14 @@ export const register: Register = (on, options) => {
       S.early.splice(0, Math.max(0, S.early.length - EARLY_PROMPTS))
       return next(e)
     }
-    await s.rememberPrompt(e.text, now())
-    const project = await s.load()
-    const rt = await s.runtime()
-    const pin = renderPin(project, { turnsSinceLog: rt.turns - rt.last_log_turn, nudges, workers: rt.dispatches })
-    nudges.length = 0
-    const block = S.briefNext ? `${renderBrief(project, rt.dispatches)}\n${pin}` : pin
+    const block = await serial(async () => {
+      await s.rememberPrompt(e.text, now())
+      const project = await s.load()
+      const rt = await s.runtime()
+      const pin = renderPin(project, { turnsSinceLog: rt.turns - rt.last_log_turn, nudges, workers: rt.dispatches })
+      nudges.length = 0
+      return S.briefNext ? `${renderBrief(project, rt.dispatches)}\n${pin}` : pin
+    })
     S.briefNext = false
     return next({ ...e, context: [...(e.context ?? []), block] })
   })
@@ -193,14 +229,16 @@ export const register: Register = (on, options) => {
     // Main conversation: whatever goes wrong here, the next prompt carries the brief instead.
     S.briefNext = true
     try {
-      const rt = await s.runtime()
-      await s.saveRuntime({ ...rt, compactions: rt.compactions + 1 })
-      const text = await compactionBrief(s, await s.load())
-      const out = { ...ran, messages: [...ran.messages, { role: 'user' as const, text, toolUses: [] }] }
-      await s.saveRuntime({ ...(await s.runtime()), compaction_briefs: rt.compaction_briefs + 1 })
+      const text = await serial(async () => {
+        const rt = await s.runtime()
+        await s.saveRuntime({ ...rt, compactions: rt.compactions + 1 })
+        const brief = await compactionBrief(s, await s.load())
+        await s.saveRuntime({ ...(await s.runtime()), compaction_briefs: rt.compaction_briefs + 1 })
+        return brief
+      })
       S.briefNext = false
       count('session.compact')
-      return out
+      return { ...ran, messages: [...ran.messages, { role: 'user' as const, text, toolUses: [] }] }
     } catch {
       return ran
     }
@@ -220,23 +258,26 @@ export const register: Register = (on, options) => {
       const s = await ensure($)
       const { tool: _t, tool_use_id: _id, agentId: _a, consent: _c, ...input } = e as Record<string, unknown>
       try {
-        const text = await runTool(name, input, {
-          store: s,
-          now: now(),
-          onChange: project => publish($, project),
-          workers: name === 'pm_status' ? (await s.runtime()).dispatches : undefined,
+        const text = await serial(async () => {
+          const out = await runTool(name, input, {
+            store: s,
+            now: now(),
+            onChange: project => publish($, project),
+            workers: name === 'pm_status' ? (await s.runtime()).dispatches : undefined,
+          })
+          // The prompts typed before the plan began can be quoted too, the goal's among them.
+          if (name === 'pm_init') for (const p of S.early.splice(0)) await s.rememberPrompt(p.text, p.at)
+          if (name === 'pm_log' || name === 'pm_done') {
+            const rt = await s.runtime()
+            await s.saveRuntime({ ...rt, last_log_turn: rt.turns })
+          }
+          return out
         })
         if (name === 'pm_init') {
-          // The prompts typed before the plan began can be quoted too, the goal's among them.
-          for (const p of S.early.splice(0)) await s.rememberPrompt(p.text, p.at)
           await registerTools($)
-          return { result: { ok: true }, content: [{ type: 'text' as const, text: `${text}\n\n${METHOD}` }] }
+          return { result: `${text}\n\n${METHOD}` }
         }
-        if (name === 'pm_log' || name === 'pm_done') {
-          const rt = await s.runtime()
-          await s.saveRuntime({ ...rt, last_log_turn: rt.turns })
-        }
-        return { result: { ok: true }, content: [{ type: 'text' as const, text }] }
+        return { result: text }
       } catch (error) {
         if (error instanceof PmError) return { deny: error.message }
         throw error
@@ -274,11 +315,13 @@ export const register: Register = (on, options) => {
     const ran = await next({ ...e, prompt: `${e.prompt}\n\n${renderPmContext(project, node)}` })
     if (ran.deny) return ran
     const s = await ensure($)
-    if (ran.agentId && node) {
-      const rt = await s.runtime()
-      await s.saveRuntime({ ...rt, dispatches: { ...rt.dispatches, [ran.agentId]: node } })
-    }
-    await s.log({ at: now(), kind: e.subagentType === WORKER ? 'dispatch' : 'review-dispatch', text: `${ran.agentId ?? '?'} ${e.description}`, node })
+    await serial(async () => {
+      if (ran.agentId && node) {
+        const rt = await s.runtime()
+        await s.saveRuntime({ ...rt, dispatches: { ...rt.dispatches, [ran.agentId]: node } })
+      }
+      await s.log({ at: now(), kind: e.subagentType === WORKER ? 'dispatch' : 'review-dispatch', text: `${ran.agentId ?? '?'} ${e.description}`, node })
+    })
     return ran
   }).catch(($, e, next) => next(e))
 
@@ -288,23 +331,7 @@ export const register: Register = (on, options) => {
     count('agent.report')
     const s = await ensure($)
     if (!(await s.exists())) return ran
-    const rt = await s.runtime()
-    // Only the agent's own dispatch says which node it served; a guess would move the wrong node.
-    const node = rt.dispatches[e.agentId]
-    const first = (e.text || `(${e.status}, no report)`).replace(/\s+/g, ' ').slice(0, 400)
-    await s.log({ at: now(), kind: e.subagentType === WORKER ? 'report' : 'review', text: `${e.agentId} ${e.status}: ${first}${node ? '' : ' (node unknown)'}`, node })
-    if (node) {
-      const { [e.agentId]: _done, ...rest } = rt.dispatches
-      await s.saveRuntime({ ...(await s.runtime()), dispatches: rest })
-    }
-    if (e.status !== 'completed') nudges.push(`the ${e.subagentType === WORKER ? 'worker' : 'reviewer'} ${e.agentId}${node ? ` on ${node}` : ''} ${e.status}: read what it wrote and decide with the human`)
-    if (e.subagentType === WORKER && node && e.status === 'completed') {
-      const project = await s.load()
-      const n = project.plan.nodes.find(x => x.id === node)
-      if (n && (n.state === 'doing' || n.state === 'todo')) {
-        await runTool('pm_plan', { ops: [{ op: 'update', id: node, state: 'review' }] }, { store: s, now: now(), onChange: p => publish($, p) })
-      }
-    }
+    await serial(() => recordReport($, s, e))
     return ran
   })
 
@@ -321,8 +348,10 @@ export const register: Register = (on, options) => {
     const s = await ensure($)
     if (!(await s.exists())) return ran
     count('turn.complete')
-    const rt = await s.runtime()
-    await s.saveRuntime({ ...rt, turns: rt.turns + 1, ...(turn.logged ? { last_log_turn: rt.turns + 1 } : {}) })
+    await serial(async () => {
+      const rt = await s.runtime()
+      await s.saveRuntime({ ...rt, turns: rt.turns + 1, ...(turn.logged ? { last_log_turn: rt.turns + 1 } : {}) })
+    })
     if (turn.edits > 0 && !turn.logged) nudges.push('your last turn changed files without a pm_log: record what it served.')
     if (turn.work >= nudgeCalls && !turn.dispatched) {
       const project = await s.load().catch(() => undefined)
@@ -341,7 +370,7 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'pm' }, async ($, e) => {
     try {
-      return await pmCommand($, e)
+      return await serial(() => pmCommand($, e))
     } catch (error) {
       if (error instanceof PmError) return { text: `pm: ${error.message}` }
       throw error

@@ -1,13 +1,13 @@
-# pm-runtime — design r1
+# pm-runtime — design r4
 
 A Claude Code mod that turns a long, human-led session into a small project-management
 runtime. The human leads. The main session keeps the plan, the focus and the human's
 decisions. Subagents do the content work. Claude operates the system itself through tools;
 the human never has to type a command (they can, and can see everything in a pane).
 
-Status: r3, 2026-12-06. Approved by the owner; v0.1.0 kept the books in `.pm/` files, v0.2.0
-keeps them with the session. Edited in place; no
-addendum files.
+Status: r4, 2026-12-06. Approved by the owner; v0.1.0 kept the books in `.pm/` files, v0.2.0
+keeps them with the session. r4 (v0.3.0) ports the lessons of AItelier's driver and steward
+history (§13). Edited in place; no addendum files.
 
 ## 1. Problem
 
@@ -80,8 +80,9 @@ of 100,000 characters (256 values and 400,000 characters per plugin):
 | `project` | `plan` (`goal`; `nodes[]`: `{ id, title, parent, state, intent, done_when?, detour?, evidence? }`, `state` ∈ todo, doing, review, done, dropped, blocked), `focus` (the stack: `[{ node, why, pushed_at }]`, top = current), `questions`, `notes` (Markdown in *Permanent* and *Temporary* sections) |
 | `decisions` | append-only: `{ id, at, text, by: "human", quote?, node?, supersedes? }` |
 | `log` | the last 200 bookkeeping events, each up to 400 characters: turn summaries, dispatches, reports, reviews |
-| `prompts` | the human's own prompts, newest first within the budget, for the quote check |
-| `runtime` | turn counters and the dispatched agents |
+| `prompts` | the human's own prompts, newest kept within the budget, for the quote check; a paste over 12,000 characters keeps its first 8,000 and last 4,000 |
+| `runtime` | turn counters, the agents dispatched and not yet reported (agent id → node), compactions seen and briefs appended |
+| `archive` | settled nodes moved out of the plan, oldest dropped first when full |
 
 Rules:
 
@@ -91,15 +92,25 @@ Rules:
   quote against the prompts kept from `prompt.submit` (only human origins: composer, bridge,
   sdk) and refuses one that does not match. "The human decided X" can then never be the
   model's invention. The human can record a decision without a quote through `/pm decide`.
-- If the plan and notes outgrow a value, the tools refuse the write and ask Claude to drop
-  settled nodes or trim the temporary notes. The log and the prompts roll over.
+  A quote under 6 letters (after folding case, width, spaces and punctuation) counts only
+  as a whole prompt among the last 10: "ok" must not match "token", nor "可以" the question
+  "这样可以吗？". Prompts typed before `pm_init` are kept in memory (the last 10) and join
+  the books at `pm_init`, so the prompt that set the goal can be quoted.
+- **The goal is the human's.** A `pm_plan` `goal` op needs a `quote` too, and the log keeps
+  the old goal (AItelier `fd14d026c6`: a mandate must not change without a trace).
+- **The limit counts live books, not history** (AItelier `7a0fa0a0f9`: a node cap that
+  counted 962 verified rows refused even the revise an owner asked for). Past 60,000
+  characters, every write moves the settled subtrees the focus stack does not touch to
+  `archive`, so dropping or finishing work frees room. `pm_note remove` deletes a note line.
+  Only if live books still exceed the value does a write fail, and the refusal names those
+  two ways out. The log and the prompts roll over.
 - A session without a plan stays inactive: no injection, no method section, and only
   `pm_init` is registered. Claude proposes it when the conversation turns into a piece of
   work. `pm_init` registers the other tools and answers with the method text, because the
   system prompt of a running thread does not change until the next compaction. A resume that
   brings the books back registers them again.
-- Subagents are not offered the `pm_*` tools (`tool.offer`). Workers report in prose, and the
-  PM keeps the books.
+- Subagents are not offered the `pm_*` tools (`tool.offer`), and `tool.run` refuses a call
+  that comes from one anyway. Workers report in prose, and the PM keeps the books.
 
 ## 5. The tools Claude calls
 
@@ -113,10 +124,10 @@ Kept few and coarse; each tool description is a short paragraph.
 | `pm_focus(op)` | `push` a plan node or a **detour** (with `why`); `pop` back; `switch`. A pop names what the session returns to |
 | `pm_decide(text, quote, node?, supersedes?)` | records a human decision (§4) |
 | `pm_ask(text, node?)` / `pm_answer(id, answer, quote)` | open questions to the human and their answers; an answer may become a decision |
-| `pm_note(section, text)` | appends to Permanent or Temporary; Temporary is trimmed with the human's consent, not by age |
+| `pm_note(section, text, op?)` | adds a line to Permanent or Temporary, or (`op: remove`) removes the one line containing `text` |
 | `pm_log(text, node?)` | one line: what this turn did and for which node |
 | `pm_done(node, evidence)` | `review` → `done`; evidence is required (a command and its result, a commit, a reviewer's verdict) |
-| `pm_status()` | the full brief, the same text §6 injects after compaction |
+| `pm_status(all?, log?)` | the full brief plus recent log lines; `all` adds the history: replaced decisions, settled questions, archived nodes, every temporary note |
 
 There is no `pm_dispatch` tool. Dispatch goes through the ordinary Agent tool (§6), so
 background runs, `SendMessage`, worktree isolation and the agents view all keep working.
@@ -134,28 +145,43 @@ lines:
 
 ```
 [pm] goal: <one line>
-[pm] focus: 3 Search API › 3.2 ranking › [detour] fix flaky fixture (why: blocks 3.2 tests)
-[pm] done when: <intent / done_when of the top node>
-[pm] open questions: 2 · decisions in force: 14 · last pm_log 7 turns ago
-[pm] if this request falls outside the focus, say so and ask: new node, detour, or replan?
+[pm] focus: Search API › ranking › [detour] fix flaky fixture (why: blocks n2 tests)
+[pm] n5 done when: <done_when, else intent, of the top node>
+[pm] review waiting: n3, n4 · workers out: 1 · open questions: 2 · decisions in force: 14 · last pm_log 7 turns ago
+[pm] outside the focus? say so, and ask the human: new node, detour, or replan?
 ```
 
-The last line carries the collaborative part. Claude does not decide alone that something
+When there are nudges, the last line carries all of them, joined, in place of the drift
+line; none is dropped (AItelier `416970d154`: nothing cut silently). The drift line carries
+the collaborative part. Claude does not decide alone that something
 is off-plan. It names the drift and lets the human choose.
 
 **c. After start, a resume and compaction: the full brief.** The first human prompt of a
-process, and the first after a resume, carries the brief in place of the pin: the goal, a
-compressed tree, the focus stack, the decisions in force (the last 30, with the count and
-`pm_status` for the rest), the open questions and the Temporary notes. At `session.compact`
-the mod appends the same brief as the last message of the compacted conversation, so the
-model reads it on the very next request, even when the compaction came mid-turn. `/clear`
-starts a session without a plan, so it has no brief. The engine tests cover both paths.
+process, and the first after a resume, carries the brief in place of the pin. What binds
+comes first and the longest part last (AItelier: placement mattered more than size; an
+index behind a 24k-character table was missed for a day): the goal, the current focus with
+its intent and done-when, the focus stack, the nodes waiting for review, the workers out,
+**every decision in force** (each clipped to 300 characters), the open questions, **the
+Permanent notes, whole**, the newest 40 Temporary note lines (with a count of the rest), and
+then the tree with settled subtrees folded. Durable content is never capped; only
+in-flight content is (AItelier 2026-09-17: 66 durable notes were written and never shown
+again, so facts were re-derived five times in one session). A test holds a busy session's
+brief (60 nodes, 60 decisions, 100 notes) under 16,000 characters.
+
+At `session.compact` the mod appends the brief, the last 5 log lines and the human's last
+prompt as the last message of the compacted conversation, so the model reads it on the very
+next request, even when the compaction came mid-turn. If that fails for any reason, the next
+human prompt carries the brief instead, and `runtime` counts compactions against briefs
+appended, which `/pm doctor` shows (AItelier: a postcompact hook's output was silently
+dropped for 9 days). A worker's own compaction gets its `<pm-context>` again. `/clear`
+starts a session without a plan, so it has no brief. The engine tests cover these paths.
 
 **d. Subagents: binding context, not a procedure.** The PM writes the worker's prompt in its
 own words: intent, suggested approach, what to watch for. Writing a good brief for the
 situation is exactly where the model's judgement matters, so the mod does not template it.
-A `tool.call` hook on the Agent tool, for the `pm-runtime:worker` and
-`pm-runtime:reviewer` types, **appends** a fenced block of facts the PM might forget:
+An `agent.spawn` hook, for the `pm-runtime:worker` and `pm-runtime:reviewer` types,
+**appends** a fenced block of facts the PM might forget. `agent.spawn` resolves the agent
+type and answers the new agent's id, so each report maps to its own dispatch:
 
 ```
 <pm-context>
@@ -163,6 +189,7 @@ node 3.2 "ranking": intent ... ; done when ...
 path: goal › 3 Search API › 3.2
 decisions in force that touch this node or are global: D4 ..., D9 ..., D12 ...
 open questions on this node: Q3 ...
+design notes the PM keeps (the Permanent notes, up to 4,000 characters)
 </pm-context>
 ```
 
@@ -181,9 +208,12 @@ The worker definition (`agents/worker.md`) states constraints, not steps:
 - Report in prose: what you did; the evidence (commands and results, commits); surprises;
   proposed plan changes and questions for the human. No fixed form.
 
-An `agent.report` hook logs each report to `log.jsonl` and moves the node to `review`. It
-passes the report on unchanged. Proposals in the report go to the PM, who takes them to the
-human. They are never applied automatically.
+An `agent.report` hook logs each report and, for a completed worker, moves its node to
+`review`. The node comes only from that agent's own dispatch: a report the runtime cannot map
+is logged as "node unknown" and moves nothing (AItelier `d74a309ffa`: a fallback that guessed
+the owner silenced real failures). A failed or stopped run becomes a nudge on the next pin.
+The report passes on unchanged. Proposals in it go to the PM, who takes them to the human.
+They are never applied automatically.
 
 ## 7. Bookkeeping and drift checks
 
@@ -193,9 +223,10 @@ human. They are never applied automatically.
   line. This
   is more robust than a blocking Stop hook. Plugin Stop hooks have broken across Claude
   Code releases (cc-sessions is pinned to 2.0.8), and the human sets the pace anyway.
-- **Dispatch nudge.** If the main session made more than N edit or Bash calls on one node
-  in a turn (N = 8 by default), the next turn's pin adds: "this looks like node work:
-  dispatch it?". It never blocks.
+- **Dispatch nudge.** If the main session made N or more edit and Bash calls in a turn
+  without dispatching (N = 8 by default), the next turn's pin says that work of that size
+  goes to a worker. Reading and searching do not count: that is exploration with the human.
+  It never blocks.
 - **Drift review, on demand.** `/pm review`, or the PM calling the reviewer type: a fresh
   context gets the plan, the decisions and `git diff` since the focus was pushed, and
   answers whether the work drifted from the focus or contradicts a decision. A periodic
@@ -222,7 +253,7 @@ human. They are never applied automatically.
 pm-runtime/
   .claude-plugin/plugin.json, marketplace.json
   hooks/hooks.json                 { "modules": ["./register.ts"] }
-  hooks/register.ts                thin adapter: events → core calls, $.fs I/O
+  hooks/register.ts                thin adapter: events → core calls, $.state I/O
   src/core/*.ts                    pure: state model, validation, focus stack, brief and pin
                                    rendering, quote check. No `$`, unit-tested
   src/ui/*.tsx                     pane and band
@@ -256,7 +287,7 @@ Approved by the owner 2026-12-06, with every proposed default:
 3. ~~`.pm/` committed to git~~. Superseded the same day (v0.2.0): the books belong to the
    session, not the repository (§4).
 4. The dispatch nudge fires at N = 8 tool calls on one node in one turn. It is a `userConfig`
-   option.
+   option. (v0.3.0 counts edits and Bash calls only.)
 
 ## 12. Distribution
 
@@ -271,3 +302,35 @@ whose `source` is `./`. Others install it with:
 Releases are git tags made by `claude plugin tag`, and users take them with
 `claude plugin update`. The hooks module needs a Claude Code build with the mod runtime.
 The README states the minimum version, and `/pm doctor` reports the running one.
+
+## 13. Lessons ported from AItelier (v0.3.0)
+
+Two dry runs read AItelier's driver, DSH director and steward commit history against v0.2.0
+and named where the same failures would recur. What changed, with the AItelier evidence:
+
+| Failure class | AItelier evidence | v0.3.0 |
+|---|---|---|
+| Durable facts written, never shown again | postcompact hook header, 2026-09-17 | Permanent notes whole in the brief and `<pm-context>` (§6c, §6d) |
+| Injection fails silently | the same hook, 9 days dropped | brief falls back to the next prompt; compactions vs briefs in `/pm doctor` (§6c) |
+| A size cap that counts history | `7a0fa0a0f9` | archive of settled subtrees; `pm_note remove` (§4) |
+| Weak attribution of approvals | `9c1046f863`, `9e1b858327` | short quotes only as whole recent prompts; head+tail of long pastes; pre-init prompts (§4) |
+| Mandate changed without a trace | `fd14d026c6`, `9582644e0f` | goal change needs a quote, old goal logged (§4) |
+| A fallback guessing the owner | `d74a309ffa` | reports map only through their own dispatch, at `agent.spawn` (§6d) |
+| Old binding rules out of view | `a783c1b32d` | every decision in force in the brief (§6c) |
+| Something cut silently | `416970d154` | all nudges shown (§6b) |
+| Prompt names tools that are not there | `ec34e89449` | a test that every `pm_*` in the method is registered; tools re-registered at each start |
+
+Live dogfooding in the author's session then found one more: the tools answered
+`{ result: object, content }`, which the engine refuses for a plugin tool (its output schema
+is a string or blocks), so every `pm_*` call errored for the model while its write had
+already happened. The test kit does not validate that shape; a test now checks that every
+tool answers plain text.
+
+Also seen live: kept values join the transcript once per turn, as the hooks left them
+(engine semantics). A crash in the middle of a long turn loses that turn's book changes; a
+resume brings back the books as of the last finished turn.
+
+Not ported: wake echo, continuation checks, dormancy and round caps (pm-runtime has no
+autonomous loop), and compare-and-set on the books (one session's hooks; revisit if lost
+updates appear).
+

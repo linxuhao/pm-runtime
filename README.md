@@ -22,20 +22,26 @@ command.
 ## How it keeps the plan in front of Claude
 
 - Every prompt you type carries at most 6 `[pm]` lines: the goal, the focus path (for example
-  `Search API › ranking › [detour] fix flaky fixture`), the done-when, and counts. The last
-  line asks Claude to say so when a request falls outside the focus, and to ask you whether
-  it is a new node, a detour or a change of plan.
-- The first prompt of a session, and the first after `/clear` or a resume, carries the full
-  brief. A compaction ends with the brief too, so the plan and the decisions survive it.
+  `Search API › ranking › [detour] fix flaky fixture`), the done-when, and counts (nodes
+  waiting for review, workers out, open questions, decisions). The last line asks Claude to
+  say so when a request falls outside the focus, and to ask you whether it is a new node, a
+  detour or a change of plan.
+- The first prompt of a session, and the first after a resume, carries the full brief:
+  focus, every decision in force, open questions, Claude's permanent notes, then the plan
+  tree. A compaction ends with the brief, the last log lines and your last prompt, so the
+  plan and the decisions survive it. If that ever fails, your next prompt carries the brief.
 - The method (how to work as the PM) is one system-prompt section, sent only once the
   session has a plan.
 - When Claude dispatches a worker, it writes the brief in its own words. pm-runtime
   appends a `<pm-context>` block with the node, the decisions in force and the open
   questions. These are facts, not a procedure: the worker chooses its own approach and
-  reports in prose. Its report moves the node to *review*, and Claude checks the work
-  before marking the node done.
+  reports in prose. Its report moves its own node to *review*, and Claude checks the work
+  before marking the node done. Workers cannot touch the books.
 - Nudges, never blocks. If a turn changed files without a `pm_log`, the next prompt says
-  so. A turn that made many tool calls in the main session gets a suggestion to dispatch.
+  so. A turn that made many edits and commands in the main session gets a suggestion to
+  dispatch. A worker that failed or was stopped is flagged too.
+- A decision quotes your words. A short quote ("ok", "同意") counts only when it was the
+  whole of one of your recent prompts, and changing the goal needs your words as well.
 
 ## Install
 
@@ -70,7 +76,7 @@ usual.
 | `/pm open` | a pane beside the chat with the live plan |
 | `/pm decide <text>` | records a decision yourself (no quote needed) |
 | `/pm answer <id> <text>` | answers an open question |
-| `/pm doctor` | the Claude Code version, the project root, and which hooks fired |
+| `/pm doctor` | the Claude Code version, which hooks fired, and whether every compaction got its brief |
 
 The band above the prompt shows the focus path. Its **plan** button opens the pane.
 
@@ -98,8 +104,8 @@ Two sessions in one repository, or two people's sessions, never share a plan or 
 each other's. Nothing is written into your repository.
 
 Each kept value stays under the engine's limit of 100,000 characters. The log and the kept
-prompts roll over. If the plan and notes outgrow it, the tools say so and ask Claude to drop
-settled nodes or trim the temporary notes.
+prompts roll over. When the plan grows large, finished and dropped work moves to an archive
+(`pm_status all` lists it), so the limit counts only what is live.
 
 pm-runtime makes **no network requests and no model calls** of its own, and sends nothing
 anywhere. Its state is in the session's transcript on your disk, like the rest of the

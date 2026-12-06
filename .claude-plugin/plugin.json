@@ -1,6 +1,6 @@
 {
   "name": "pm-runtime",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Keeps a long, human-led Claude Code session on plan: a plan tree, a focus stack with detours, the human's decisions, and dispatch to subagents, kept by Claude in .pm/.",
   "author": {
     "name": "linxuhao",

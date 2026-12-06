@@ -7,7 +7,7 @@ import {
   markDone, nodeById, noteSection, PmError, removeNote, type FocusOp, type PlanOp, type Project,
 } from './core/model'
 import { findQuote, MIN_QUOTE, SHORT_QUOTE_RECENT } from './core/quote'
-import { focusPath, renderBrief } from './core/render'
+import { BRIEF_TEMP_LINES, focusPath, renderBrief } from './core/render'
 import { ARCHIVE_AT, projectSize, type Store } from './store'
 
 export type ToolName =
@@ -271,7 +271,8 @@ const history = async (store: Store, p: Project): Promise<string[]> => {
   if (settled.length) out.push('', 'Settled questions:', ...settled.map(q => `- ${q.id} (${q.status}): ${q.text}${q.answer ? ` → ${q.answer}` : ''}`))
   const archived = await store.archived()
   if (archived.length) out.push('', `Archived nodes (${archived.length}):`, ...archived.map(n => `- ${n.id} [${n.state}] ${n.title}${n.evidence ? ` — ${n.evidence}` : ''}`))
-  const temp = noteSection(p.notes, 'temporary')
-  if (temp) out.push('', 'All temporary notes:', temp)
+  // The brief shows the newest temporary lines; the rest only here.
+  const temp = noteSection(p.notes, 'temporary').split('\n').filter(l => l.trim())
+  if (temp.length > BRIEF_TEMP_LINES) out.push('', 'Older temporary notes:', ...temp.slice(0, -BRIEF_TEMP_LINES))
   return out
 }

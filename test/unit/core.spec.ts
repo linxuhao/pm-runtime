@@ -179,6 +179,9 @@ test('the brief shows permanent notes, every decision in force, review waiting a
   assert.match(brief, /- D45: rule 45/)
   assert.match(brief, /Waiting for your review: n3/)
   assert.match(brief, /a7 on n2/)
+  const deeper = renderBrief(applyFocus(p, { op: 'detour', title: 'fix fixture', why: 'blocks n2' }, NOW).project)
+  assert.match(deeper, /n2 ranking  ◀ on stack/)
+  assert.match(deeper, /fix fixture \(detour\)  ◀ focus/)
   // What binds comes before the tree.
   assert.ok(brief.indexOf('Decisions the human made') < brief.indexOf('Plan ('))
   const pin = renderPin(p, { turnsSinceLog: 0, nudges: ['edit nudge', 'dispatch nudge'], workers: { a7: 'n2' } })
@@ -197,7 +200,7 @@ test('the brief of a busy session stays within a working budget', () => {
   for (let i = 0; i < 80; i += 1) p = { ...p, notes: appendNote(p.notes, 'temporary', `in flight ${i}`) }
   const brief = renderBrief(p)
   assert.ok(brief.length < 16_000, `brief is ${brief.length} chars`)
-  assert.match(brief, /40 older lines not shown/)
+  assert.match(brief, /40 older lines: pm_status all/)
 })
 
 test('a settled subtree leaves the plan for the archive; the focus stack and open work stay', () => {

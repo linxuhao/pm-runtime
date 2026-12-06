@@ -69,7 +69,7 @@ const treeLines = (project: Project, onStack: Set<string>): string[] => {
     for (const n of children(project.plan, parent)) {
       const settled = n.state === 'done' || n.state === 'dropped'
       const kids = children(project.plan, n.id)
-      out.push(`${'  '.repeat(depth)}${MARK[n.state]} ${n.id} ${clip(n.title, 80)}${n.detour ? ' (detour)' : ''}${onStack.has(n.id) ? '  ◀ focus' : ''}`)
+      out.push(`${'  '.repeat(depth)}${MARK[n.state]} ${n.id} ${clip(n.title, 80)}${n.detour ? ' (detour)' : ''}${n.id === project.focus.at(-1)?.node ? '  ◀ focus' : onStack.has(n.id) ? '  ◀ on stack' : ''}`)
       // A settled subtree folds into its root, so a long plan stays short.
       if (settled && kids.length && !kids.some(k => onStack.has(k.id))) {
         out.push(`${'  '.repeat(depth + 1)}… ${kids.length} settled`)
@@ -116,7 +116,7 @@ export const renderBrief = (project: Project, workers: Workers = {}): string => 
   if (permanent) parts.push('', 'Permanent notes (yours, not the human\'s decisions):', permanent)
   if (temp.length) {
     parts.push('', 'Temporary notes (in flight):')
-    if (temp.length > BRIEF_TEMP_LINES) parts.push(`(${temp.length - BRIEF_TEMP_LINES} older lines not shown: pm_status all: true)`)
+    if (temp.length > BRIEF_TEMP_LINES) parts.push(`(${temp.length - BRIEF_TEMP_LINES} older lines: pm_status all: true)`)
     parts.push(...temp.slice(-BRIEF_TEMP_LINES))
   }
   parts.push('', 'Plan ([ ] todo, [>] doing, [?] review, [x] done, [-] dropped, [!] blocked):')

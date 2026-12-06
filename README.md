@@ -102,6 +102,30 @@ Options, set in the config menu or under `pluginConfigs` in settings:
 | `timestamps` | `true` | the `[time]` lines and the rule to begin each reply with them |
 | `dispatch_nudge_calls` | 8 | tool calls in one main-session turn before the dispatch suggestion |
 
+## What each hook does
+
+All of them are in `hooks/register.tsx`. None blocks your work, changes a permission mode or
+reads anything outside the session. When there is no plan, only the `[time]` lines and the
+`pm_init` tool remain.
+
+| Hook | What it does | What it changes |
+|---|---|---|
+| `session.start` | registers `pm_init` and `/pm`; with a plan, the other `pm_*` tools | nothing in the conversation |
+| `session.load` | after a resume, offers the tools again and marks that the next prompt carries the brief | nothing |
+| `session.end` | marks that the next session's first prompt carries the brief | nothing |
+| `prompt.compose` | main session only: adds two static system-prompt sections, the time rule (when `timestamps` is on) and, with a plan, the PM method | appends sections; never rewrites the existing ones |
+| `prompt.submit` | keeps your prompt (to check decision quotes) | appends to the prompt's context: the `[time]` line, and with a plan the `[pm]` lines, or the full brief at the start of a session. Your text is unchanged |
+| `session.compact` | after a compaction, re-adds what it dropped | appends one message: the brief, the last log lines and your last prompt (for a worker: its node's facts) |
+| `tool.run` | runs the `pm_*` tools; refuses them to subagents | a `pm_end` proposal ends the turn, so Claude waits for you |
+| `tool.offer` | hides the `pm_*` tools from subagents | which tools a subagent is offered |
+| `tool.call` | main session: counts edits and commands for the end-of-turn nudges | Bash, Read, Edit, Write, Grep, Glob, Agent and `pm_*` results get a newer `[time]` line, at most once a minute. The result itself is unchanged |
+| `agent.spawn` | `pm-runtime:worker` and `pm-runtime:reviewer` only: remembers which node the agent serves | appends a `<pm-context>` block (node, decisions in force, open questions) to the brief Claude wrote. Other agents are untouched |
+| `agent.report` | logs a worker's or reviewer's report; moves a finished worker's node to *review* | the books only |
+| `turn.start`, `turn.complete` | count the turn's work; queue a nudge for the next prompt (no `pm_log`, or many edits without a worker) | nothing in the turn itself |
+| `ui.render` `AbovePrompt` | draws the focus band above the prompt | adds one row |
+| `ui.render` `Pane` | draws the pm pane that `/pm open` opens | its own pane only |
+| `command.run` `pm` | answers `/pm` and its verbs | its own command only |
+
 ## What it stores, and where
 
 The plan belongs to **the session**, not to the repository. pm-runtime makes one long session
@@ -128,13 +152,13 @@ conversation.
 ## Develop
 
 ```
-npm test                    # the pure core, under node
+node --import ./test/unit/resolve.mjs --test 'test/unit/*.spec.ts'   # the pure core
 claude plugin test .        # the hooks against the engine
 claude plugin validate .
 ```
 
 `src/core/` holds the rules (the state model, the focus stack, rendering, the quote check)
-and does no I/O. `hooks/register.ts` is a thin adapter from engine events to the core. The
+and does no I/O. `hooks/register.tsx` is a thin adapter from engine events to the core. The
 adapter is the part to change when the mod API moves. `DESIGN.md` has the reasoning.
 
 ## License

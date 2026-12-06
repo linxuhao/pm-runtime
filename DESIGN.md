@@ -254,11 +254,11 @@ They are never applied automatically.
 ```
 pm-runtime/
   .claude-plugin/plugin.json, marketplace.json
-  hooks/hooks.json                 { "modules": ["./register.ts"] }
-  hooks/register.ts                thin adapter: events → core calls, $.state I/O
+  hooks/hooks.json                 { "modules": ["./register.tsx"] }
+  hooks/register.tsx               thin adapter: events → core calls, $.state I/O
   src/core/*.ts                    pure: state model, validation, focus stack, brief and pin
                                    rendering, quote check. No `$`, unit-tested
-  src/ui/*.tsx                     pane and band
+  src/view.ts                      what the pane and band show
   agents/worker.md, reviewer.md
   types/index.d.ts                 the $.state contract
   test/*.test.ts                   `claude plugin test`

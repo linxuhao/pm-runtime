@@ -1,6 +1,6 @@
 // The adapter: engine events → the core. Kept thin, because the mod API is early access
 // and moves between releases; the rules live in src/.
-import type { Register } from 'claude-code'
+import { atom, read, update, type Register } from 'claude-code'
 
 import { addDecision, endPlan, PmError, type Project } from '../src/core/model'
 import { focusPath, renderBrief, renderPin, renderPmContext } from '../src/core/render'
@@ -8,7 +8,7 @@ import { formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/core/t
 import { METHOD, TIME_RULE } from '../src/method'
 import { Store, type Key } from '../src/store'
 import { INIT_SPEC, runTool, SPECS, type ToolName } from '../src/tools'
-import { drawBand, drawPane, PANE_ID, publishView } from '../src/ui'
+import { PANE_ID, toView, type View } from '../src/view'
 
 const PLUGIN = 'pm-runtime'
 const WORKER = `${PLUGIN}:worker`
@@ -114,8 +114,52 @@ async function load($: any): Promise<Project | undefined> {
   return (await s.exists()) ? s.load() : undefined
 }
 
+// The pane and the band draw from this mirror of the session's books.
+const viewAtom = atom({ plugin: 'pm-runtime', key: 'view' } as const, null as View | null, { shape: 'view-1' })
+
 async function publish($: any, project: Project | undefined) {
-  await publishView($, project)
+  const view = project ? toView(project) : null
+  await update($, viewAtom, () => view)
+}
+
+/** One line above the prompt: the focus path and a button that opens the pane. */
+async function drawBand($: any, e: any, next: any) {
+  const v: View | null = await read($, viewAtom)
+  if (!v || e.props?.hasSurvey) return next(e)
+  const { Box, Text, Button } = $.ui.resolve(e)
+  const width = Math.max(20, (e.props?.bodyColumns ?? 80) - 12)
+  const line = `pm ▸ ${v.focus}`
+  return (
+    <Box>
+      <Text dimColor>{line.length > width ? `${line.slice(0, width - 1)}…` : line} </Text>
+      <Button key="pm-open" label="plan" plain onPress={() => $.ui.open({ id: PANE_ID, title: 'pm-runtime' })} />
+    </Box>
+  )
+}
+
+/** The pane: goal, focus, the plan tree, decisions in force, open questions. */
+async function drawPane($: any, e: any) {
+  const v: View | null = await read($, viewAtom)
+  const { Box, Text } = $.ui.resolve(e)
+  if (!v) return <Text dimColor>No plan in this session yet.</Text>
+  return (
+    <Box flexDirection="column">
+      <Text bold>{v.goal}</Text>
+      <Text dimColor>focus: {v.focus}</Text>
+      <Text> </Text>
+      {v.tree.map(row => (
+        <Text bold={row.isFocus} dimColor={row.mark === '✓' || row.mark === '–'}>
+          {'  '.repeat(row.depth)}{row.mark} {row.label}{row.isFocus ? '  ◀' : ''}
+        </Text>
+      ))}
+      <Text> </Text>
+      <Text bold>Decisions ({v.decisions.length})</Text>
+      {v.decisions.length ? v.decisions.map(d => <Text>{d}</Text>) : <Text dimColor>none yet</Text>}
+      <Text> </Text>
+      <Text bold>Open questions ({v.questions.length})</Text>
+      {v.questions.length ? v.questions.map(q => <Text>{q}</Text>) : <Text dimColor>none</Text>}
+    </Box>
+  )
 }
 
 async function registerTools($: any) {

@@ -1,9 +1,9 @@
 // The DSH adapter's pieces against fake DSH objects: the sidecar journal, the fork pointer,
 // the refusal for subagents, the goal pause, the per-step messages, dispatch and report.
 // Run by node with the repository's resolver: `npm test` at the root.
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, appendFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, appendFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -14,7 +14,9 @@ import { childRole, DSH_TERMS, REVIEWER_TEXT, WORKER_TEXT } from '../adapter/ter
 import { INIT_SPEC, SPECS } from '../src/tools'
 
 const T0 = Date.UTC(2026, 11, 7, 9, 0)
-const dir = () => mkdtempSync(join(tmpdir(), 'pm-dsh-'))
+const BASE = mkdtempSync(join(tmpdir(), 'pm-dsh-unit-'))
+after(() => rmSync(BASE, { recursive: true, force: true }))
+const dir = () => mkdtempSync(join(BASE, 'books-'))
 
 // ---- fakes ---------------------------------------------------------------------------
 

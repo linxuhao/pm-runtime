@@ -303,6 +303,16 @@ test('/pm end ends the plan for the human and tells the adapter there is no plan
   assert.match((await store.readLog(1))[0]!.text, /^shipped it \(\/pm end\)$/)
 })
 
+test('/pm after the plan ended says it ended, with its summary, and that a new goal starts a new one', async () => {
+  const store = await planned()
+  await runCommand(store, 'end shipped the API', { now: NOW, terms: CLAUDE_TERMS })
+  assert.equal((await runCommand(store, 'status', { now: NOW, terms: CLAUDE_TERMS })).text,
+    'This session\'s plan has ended (shipped the API). A new goal starts a new plan: ask Claude to start one (pm_init).')
+  assert.match((await runCommand(store, 'decide x', { now: NOW, terms: OTHER_TERMS })).text, /plan has ended \(shipped the API\)[\s\S]*ask the assistant/)
+  // The tools say the same, in their own words.
+  await assert.rejects(runTool('pm_status', {}, { store, now: NOW }), /plan ended \(shipped the API\)\. pm_init starts a new one when the human sets a new goal/)
+})
+
 // ---- ending and done -----------------------------------------------------------------------
 
 test('pm_answer does not settle an ending proposal: it says to pm_end with the human\'s words, or withdraw', async () => {

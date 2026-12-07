@@ -82,6 +82,12 @@ export class Store {
     return saved != null && !saved.ended
   }
 
+  /** The plan that ended, while no new one has started. */
+  async ended(): Promise<Project['ended']> {
+    const saved = (await this.backend.get('project')) as Saved | null | undefined
+    return saved?.ended
+  }
+
   async load(): Promise<Project> {
     const saved = (await this.backend.get('project')) as Saved | null | undefined
     if (!saved) throw new PmError('this session has no plan yet: agree a goal with the human, then call pm_init')

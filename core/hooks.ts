@@ -224,7 +224,14 @@ export const runCommand = async (
   const { now } = ctx
   const [verb = 'status', ...rest] = args.trim().split(/\s+/).filter(Boolean)
   const arg = args.trim().slice(verb.length).trim()
-  if (!(await store.exists())) return { text: `No plan in this session yet. Ask ${ctx.terms.assistant} to start one (pm_init) once there is a goal.` }
+  if (!(await store.exists())) {
+    const ended = await store.ended()
+    return {
+      text: ended
+        ? `This session's plan has ended (${ended.summary}). A new goal starts a new plan: ask ${ctx.terms.assistant} to start one (pm_init).`
+        : `No plan in this session yet. Ask ${ctx.terms.assistant} to start one (pm_init) once there is a goal.`,
+    }
+  }
   if (verb === 'decide' && arg) {
     const project = await store.load()
     const d = addDecision(project, { text: arg }, now)

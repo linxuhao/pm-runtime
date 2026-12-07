@@ -381,7 +381,7 @@ test('/pm end ends the plan for the human, no quote needed', async ($, on) => {
   const project = await kept($, 'project')
   expect(project.ended.summary).toBe('shipped, thanks')
   expect(project.questions[0].status).toBe('answered')
-  expect((await pm($, 'status')).text).toContain('No plan')
+  expect((await pm($, 'status')).text).toContain('plan has ended (shipped, thanks)')
 })
 
 test('ending needs a standing proposal, and words the human typed after it', async ($, on) => {

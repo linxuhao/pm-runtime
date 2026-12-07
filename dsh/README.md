@@ -4,26 +4,44 @@ pm-runtime keeps a long, human-led DSH session on plan: a plan tree, a focus sta
 detours, the human's decisions, dispatch to subagents, and the time on every message. It is the
 same core as the Claude Code plugin (`../claude`), with a DSH adapter.
 
-Requires DSH `>=0.2.2-rc.5 <0.3.0` and Node 24 or later.
+Requires DSH `>=0.2.2-rc.5 <0.3.0`, Node 24 or later, and pnpm on PATH (`dsh plugin` runs it).
+Tested on DSH 0.2.2-rc.5 with pnpm 11.7.0.
 
-## Install from a checkout
+## Install
+
+Into a profile (`tui`, `web`, or one of your own), from GitHub:
 
 ```
-cd dsh && npm install && npm run build      # writes dist/index.mjs
+dsh plugin --profile <profile> add "github:linxuhao/pm-runtime#path:dsh"
 ```
 
-Then add a row to your profile's `cordis.patch.yml` (`$DSH_HOME/profiles/<profile>/`), naming the
-built file:
+or from a checkout of this repository:
+
+```
+dsh plugin --profile <profile> add /path/to/pm-runtime/dsh
+```
+
+`dsh plugin` runs pnpm in `$DSH_HOME/profiles/<profile>/` and adds the package's bundle layer
+to the profile, which mounts pm-runtime. The built plugin (`dist/index.mjs`) is in the
+repository, so neither form runs a build or needs a pnpm `allowBuilds` entry. A checkout is
+linked, not copied: a `git pull` there is the update. To pin a GitHub install to a release,
+put the tag before the path: `"github:linxuhao/pm-runtime#pm-runtime-dsh--v0.5.0&path:dsh"`;
+to update, run the `add` again (with the new tag, if pinned).
+
+Restart the profile. `dsh --profile <profile> --dump-config` shows a `# == pm-runtime-dsh`
+layer, and `/pm doctor` in a session shows whether the hooks fire.
+`dsh plugin --profile <profile> remove pm-runtime-dsh` uninstalls it (the books stay).
+
+### Options
+
+Set them in the profile's own `cordis.patch.yml` (`$DSH_HOME/profiles/<profile>/`), as a
+config for the `pm-runtime` row:
 
 ```yaml
-- insert:
-    - id: pm-runtime
-      name: /path/to/pm-runtime/dsh/dist/index.mjs
-      config:
-        timezone: Europe/Paris        # your zone; the host's when left out
+- id: pm-runtime
+  config:
+    timezone: Europe/Paris        # your zone; the host's when left out
 ```
-
-Restart the profile. `/pm doctor` in a session shows whether the hooks fire.
 
 | Option | Default | What it does |
 |---|---|---|
@@ -32,7 +50,12 @@ Restart the profile. `/pm doctor` in a session shows whether the hooks fire.
 | `dispatch_nudge_calls` | `8` | edits and commands in one turn that earn the "dispatch it" nudge |
 | `stateDir` | `$DSH_HOME/pm-runtime/sessions` | where the books are kept |
 
-## What it does in a session
+A patch replaces the row's whole `config`, so list every option you set in one block.
+
+## Use
+
+Tell the model what you are building; once there is a goal it calls `pm_init` and builds the
+plan with you. What pm-runtime does in the session:
 
 - The root agent of every session gets the `pm_*` tools from the start. Before `pm_init` they
   refuse, except `pm_init` itself. Subagents never see them, and are refused if they call one.
@@ -72,12 +95,17 @@ says so. Deleting a session's file deletes its books.
 DSH keeps no plugin state with a session for a plugin outside its repository (plugin records
 are reserved; an unknown event type makes the session unreadable on resume), hence the sidecar.
 
-## Differences from the Claude Code plugin
+## What differs on this host
 
 - No band or pane: `/pm status` prints the books.
 - All `pm_*` tools are registered at session start, not after `pm_init`, so the tool list does
   not change mid-session.
-- Workers are identified by the `node:` line of their prompt, not by an agent type.
+- Workers are identified by the `node:` line of their prompt, not by an agent type. The method
+  tells the model to write it; a subagent spawned without it is not a worker.
+- The books are in a sidecar file, not in the session (above): a fork cut before the oldest
+  kept history starts without them.
+- Tested with the npm `dsh` CLI. The DSH desktop app manages its own profile's plugins; it was
+  not tried.
 
 ## Develop
 
@@ -85,12 +113,16 @@ From the repository root:
 
 ```
 npm run sync        # after editing core/: refresh each plugin's src/
-npm test            # core and DSH adapter unit tests (the DSH schema check runs when DSH is installed)
+npm run build:dsh   # after editing dsh/adapter or core/: rebuild dsh/dist/index.mjs (committed)
+npm test            # core and DSH adapter unit tests (the DSH schema check runs when DSH is installed),
+                    # and a check that dist/ is what the sources build
 npm run test:dsh    # builds dist/, then a real DSH process with a scripted model
 ```
 
-`npm run test:dsh` finds DSH at `$PM_DSH_ENTRY` (the `lib/bin.js` of a DSH install), and skips
-without one. `src/` is generated from `../core`; edit `core/`, never `src/`.
+`npm run test:dsh` finds DSH at `$PM_DSH_ENTRY` (the `lib/bin.js` of a DSH install), else at
+`~/.local/share/aitelier-dsh/node_modules/@deepseek-ai/dsh/lib/bin.js`, and fails without one. `src/` is generated from `../core`; edit
+`core/`, never `src/`. After changing the adapter, rebuild `dist/` and commit it: an install
+from GitHub uses the committed file.
 
 ## License
 

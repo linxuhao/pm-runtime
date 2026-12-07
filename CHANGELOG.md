@@ -1,0 +1,30 @@
+# Changelog
+
+## 0.5.0 (2026-12-07)
+
+pm-runtime now runs on three hosts from one repository.
+
+- **DSH and Codex.** New plugins for DSH (`pm-runtime-dsh`, installed with `dsh plugin add`)
+  and the Codex CLI (from this repository's Codex marketplace), beside the Claude Code plugin.
+  They share one core, so the plan, the focus stack, the decisions, the quote check, the
+  `[time]` lines and the method are the same on each; each host's README says what differs.
+  On Codex, trust the plugin's hooks once in `/hooks`.
+- **`/goal` inside a plan.** A goal is a stretch of autonomous work in the plan, and a plan can
+  have several. A goal that is met is marked complete and the plan goes on; only when the
+  plan's own goal is met does the model propose ending the plan (on Claude Code and DSH the
+  proposal also pauses a goal still running).
+- **One worker, one node.** The method tells the PM to give each worker a single node.
+- **Short quotes.** A short reply ("ok", "同意") counts as a decision's quote when it is a whole
+  line of one of your recent messages, not only the whole message.
+- **Ending a plan.** When you ask to end the plan and no proposal is waiting, `pm_end` can end
+  it at once with the words of your latest message.
+- **Quoting a `/goal`.** The objective you type after `/goal` counts as your words, so a
+  decision can quote it (Claude Code and DSH; Codex does not show it to plugins).
+- **Temporary instructions.** "Don't … yet" and the like are kept as notes, not as decisions.
+
+The Claude Code plugin goes from 0.4.4 to 0.5.0; the DSH and Codex plugins start at 0.5.0.
+
+## 0.4.4 and earlier
+
+The Claude Code plugin only. See the git tags `pm-runtime--v0.1.0` to `pm-runtime--v0.4.4`
+and `DESIGN.md` §13 and §14.

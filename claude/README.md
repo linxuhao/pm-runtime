@@ -40,15 +40,19 @@ command.
 - Nudges, never blocks. If a turn changed files without a `pm_log`, the next prompt says
   so. A turn that made many edits and commands in the main session gets a suggestion to
   dispatch. A worker that failed or was stopped is flagged too.
-- A decision quotes your words. A short quote ("ok", "同意") counts only when it was the
-  whole of one of your recent prompts, and changing the goal needs your words as well.
+- A decision quotes your words: a prompt you typed, or the objective of a `/goal` you set. A
+  short quote ("ok", "同意") counts only when it was the whole of one of your recent prompts,
+  or a whole line of one, and changing the goal needs your words as well. A passing "don't …
+  yet" is kept as a note, not a decision.
 - Every message carries the time in your timezone (`[time] 2026-12-06 17:30 Asia/Shanghai
   (UTC+08:00)`). In a long turn a tool result (Bash, Read, edits, searches, agents) carries a
   newer one, at most once a minute.
   Claude begins each reply with it, and does not guess the time. This works with or without a plan.
-- When the goal looks met, Claude proposes ending the plan with `pm_end`. That call ends
-  its turn, so it waits for your answer instead of looping (under `/goal` too). The plan ends
-  on your words typed after that proposal, or when you type `/pm end`.
+- A `/goal` is a stretch of autonomous work inside the plan: when it is met, Claude marks the
+  goal complete and the plan goes on. When the plan's own goal looks met, Claude proposes
+  ending the plan with `pm_end`. That call ends its turn, so it waits for your answer instead
+  of looping (under `/goal` too). The plan ends on your words typed after that proposal, when
+  you ask in your latest prompt to end it, or when you type `/pm end`.
 - Nothing pm-runtime adds rewrites what was already sent, so the prompt cache holds (see
   DESIGN §14).
 
@@ -68,6 +72,8 @@ claude plugin install pm-runtime --marketplace linxuhao/pm-runtime
 
 In the desktop app, click **+** next to the prompt box, then **Plugins**. Choose **Add
 marketplace**, enter `linxuhao/pm-runtime`, then choose **Add plugin**.
+
+To update: `claude plugin update pm-runtime@pm-runtime`, then restart Claude Code.
 
 pm-runtime is a mod: a hooks module for Claude Code's function-hooks runtime. It needs a
 Claude Code build that has that runtime (developed against 2.1.334 and 2.1.335). The API is
@@ -101,6 +107,23 @@ Options, set in the config menu or under `pluginConfigs` in settings:
 | `timezone` | the zone of the machine Claude Code runs on | your IANA zone, such as `Asia/Shanghai` or `Europe/Paris`. Set it when Claude Code runs somewhere else than where you sit: the desktop app over SSH, a server, a container. The plugin runs where Claude Code runs, and cannot see your device's zone |
 | `timestamps` | `true` | the `[time]` lines and the rule to begin each reply with them |
 | `dispatch_nudge_calls` | 8 | tool calls in one main-session turn before the dispatch suggestion |
+
+## What differs on this host
+
+The same core runs on DSH and Codex (see the repository's README). On Claude Code:
+
+- The band above the prompt and the pane (`/pm open`) show the plan; DSH and Codex print it.
+- `/pm` is a real command; on Codex it is a skill (`$pm`).
+- Workers and reviewers are agent types (`pm-runtime:worker`, `pm-runtime:reviewer`); on DSH
+  and Codex they are marked by a `node:` / `review:` line in the spawn's prompt.
+- The `pm_*` tools other than `pm_init` appear once a plan exists; on DSH and Codex they are
+  there from the start and refuse before `pm_init`.
+- The books are kept in Claude Code's session state, so a rewind puts back the plan as it
+  stood (on Codex it does not). DSH and Codex keep them in a journal file per session.
+- A `pm_end` proposal ends the turn itself; under `/goal`, the goal waits with it.
+- Limits: the mod API is early access, and an update of Claude Code can move it (`/pm doctor`
+  shows which hooks fired). Each kept value stays under the engine's 100,000-character limit
+  (see "What it stores").
 
 ## What each hook does
 

@@ -8,7 +8,8 @@ the human never has to type a command (they can, and can see everything in a pan
 Status: r5, 2026-12-06. Approved by the owner; v0.1.0 kept the books in `.pm/` files, v0.2.0
 keeps them with the session. r4 (v0.3.0) ports the lessons of AItelier's driver and steward
 history (§13). r5 (v0.4.0) adds the time on every message, `pm_end`, and the prompt-cache
-rules (§14). Edited in place; no addendum files.
+rules (§14). v0.5.0 runs it on three hosts, Claude Code, DSH and Codex, from one core (§15).
+Edited in place; no addendum files.
 
 ## 1. Problem
 
@@ -275,11 +276,22 @@ pm-runtime/                        the repository: a marketplace and a monorepo
     types/index.d.ts               the $.state contract
     test/*.test.ts                 `claude plugin test ./claude`
     README.md, LICENSE, package.json, tsconfig.json
-  DESIGN.md, README.md, LICENSE, package.json
+  dsh/                             the DSH plugin (npm name pm-runtime-dsh), self-contained
+    adapter/*.ts                   thin adapter: DSH (cordis) events → core calls, sidecar journal
+    src/*.ts                       generated copy of core/
+    dist/index.mjs                 esbuild bundle of adapter/ + src/, committed
+    cordis.patch.yml               the bundle layer that mounts it in a profile
+  .agents/plugins/marketplace.json the Codex marketplace: one entry, pm-runtime, source ./codex
+  codex/                           the Codex plugin, self-contained
+    .codex-plugin/plugin.json, .mcp.json, hooks/hooks.json, skills/pm/SKILL.md
+    adapter/*.ts                   thin adapter: an MCP server for the pm_* tools, six hooks
+    src/*.ts                       generated copy of core/
+    dist/mcp.mjs, dist/hook.mjs    esbuild bundles, committed
+  DESIGN.md, README.md, CHANGELOG.md, LICENSE, package.json
 ```
 
 The core is kept apart from the adapter because the mod API is early access and moves
-between releases, and because DSH and Codex adapters are planned on the same core. A plugin
+between releases, and because the DSH and Codex adapters (§15) run on the same core. A plugin
 installed from a marketplace gets only its own folder, so it cannot import `../core`: each
 plugin carries a copy that `scripts/sync-core.mjs` writes and `npm test` checks. A port to
 another host rewrites only the adapter.
@@ -318,7 +330,7 @@ whose `source` is `./claude`. Others install it with:
 - in the desktop app: + next to the prompt box → Plugins → Add marketplace → Add plugin
 
 Releases are git tags made by `claude plugin tag`, and users take them with
-`claude plugin update`. The hooks module needs a Claude Code build with the mod runtime.
+`claude plugin update`. The DSH and Codex plugins install from the same repository (§15). The hooks module needs a Claude Code build with the mod runtime.
 The README states the minimum version, and `/pm doctor` reports the running one.
 
 ## 13. Lessons ported from AItelier (v0.3.0)
@@ -411,3 +423,23 @@ warm or cold, the TTL, and the causes of the latest miss (`system_prompt_changed
 `tools_changed`, `messages_rewritten`, …), so a regression shows up without a transcript
 analysis.
 
+## 15. Three hosts (v0.5.0)
+
+One core, three thin adapters, one repository. The core (`core/`) holds every rule and does
+no I/O; each adapter maps its host's events to core calls and keeps the books where its host
+allows. Each plugin folder carries a generated copy of the core, because each host installs
+only the plugin's own folder.
+
+| | Claude Code | DSH | Codex |
+|---|---|---|---|
+| Shape | a mod: hooks module (`register.tsx`) | a cordis plugin, bundled to `dist/index.mjs` | an MCP server (`pm_*` tools) and six command hooks, bundled to `dist/` |
+| The books | the session's own state (`$.state`) | a journal per session, `$DSH_HOME/pm-runtime/sessions/` | a journal per session, `$CODEX_HOME/plugins/data/…/sessions/` |
+| Workers | agent types `pm-runtime:worker` / `reviewer` | a `node:` / `review:` line in the spawn prompt | the same line in the `spawn_agent` message |
+| The method | a system-prompt section | a system-prompt section | the SessionStart hook's context |
+| `pm_end` proposal | ends the turn | ends the turn; pauses an active `/goal` as the turn stops | refuses the turn's further tool calls (a tool cannot end a Codex turn) |
+| `/pm` | a command, band and pane | a command | a skill (`$pm`) |
+| Install | Claude marketplace (`.claude-plugin/`) | `dsh plugin add` (pnpm) from GitHub or a checkout | Codex marketplace (`.agents/plugins/`) |
+
+The rules that differ by host are stated in each host's method text and README; the decisions
+(§11) bind all three. Release numbers move together: 0.5.0 is the first
+release of the DSH and Codex plugins and the Claude plugin's next.

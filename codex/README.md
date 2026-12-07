@@ -5,17 +5,27 @@ detours, the human's decisions, dispatch to subagents, and the time on every mes
 same core as the Claude Code plugin (`../claude`), with a Codex adapter: a local MCP server for
 the `pm_*` tools and six hooks.
 
-Tested with Codex CLI 0.166.0 and Node 24.
+Tested on Codex CLI 0.166.0 with Node 24; the plugin was also seen working on Codex 0.174.0.
+The Codex TUI may update its background server by itself, so a session can run on a newer
+Codex than the one these notes were tested on.
 
 ## Install
 
 ```
-codex plugin marketplace add linxuhao/pm-runtime      # or a local checkout: codex plugin marketplace add /path/to/pm-runtime
+codex plugin marketplace add linxuhao/pm-runtime
 codex plugin add pm-runtime@pm-runtime
 ```
 
+From a checkout instead: `codex plugin marketplace add /path/to/pm-runtime`. To pin a release,
+name its tag: `codex plugin marketplace add linxuhao/pm-runtime@pm-runtime-codex--v0.5.0`.
+`codex plugin list` shows `pm-runtime@pm-runtime  installed, enabled` and the version.
+
 Codex copies `codex/` into `$CODEX_HOME/plugins/cache/pm-runtime/pm-runtime/<version>/` and runs
 it from there; the books are kept outside that folder (see below).
+
+To update: `codex plugin marketplace upgrade pm-runtime`, then `codex plugin add
+pm-runtime@pm-runtime` again (from a checkout, `git pull` there, then the `add`). Then trust
+the hooks again (below).
 
 ### Trust the hooks once
 
@@ -50,7 +60,11 @@ and for `spawn_agent`. ollama.com's Responses API (December 2026) drops it: the 
 through a small local proxy that puts it back by tool name. Check your provider before relying on
 the plugin.
 
-## What it does in a session
+## Use
+
+Tell the model what you are building; once there is a goal it calls `pm_init` and builds the
+plan with you. What pm-runtime does in the session:
+
 
 - **The method.** Once a plan exists, the method (how to work as the PM) comes from the
   SessionStart hook of every new or compacted context, and with `pm_init`'s result. Every session
@@ -101,7 +115,7 @@ the fork's rollout names its source thread and the ordinal it was cut at, and th
 the lines written before that rollout line's time. A fork whose hooks have not run yet finds its
 source the same way from the MCP server.
 
-## Differences from the Claude Code and DSH plugins
+## What differs on this host
 
 - No band, pane or `/pm` command: the `pm` skill instead.
 - `pm_end` cannot end the turn; the tool calls after it in the same turn are refused instead.
@@ -111,7 +125,7 @@ source the same way from the MCP server.
   spawn message, and always start in a fresh context. Nothing is installed in `~/.codex/agents`.
 - The hooks must be trusted in `/hooks`, again after each update.
 
-## Known limits
+### Known limits
 
 - **Esc-Esc (rewind) does not rewind the books.** Codex keeps the session id and starts a new
   rollout segment at the chosen prompt; the books keep everything recorded after it. If you

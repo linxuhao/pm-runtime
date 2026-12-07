@@ -3,48 +3,64 @@
 pm-runtime keeps a long, human-led agent session on plan: a plan tree, a focus stack with
 detours, the human's decisions, dispatch to subagents, and the time on every message.
 
-This repository holds one shared core and a thin adapter per host:
+It runs on three hosts, from one shared core with a thin adapter per host. Each host's
+README says how to use it there and what differs.
 
-| Folder | What it is |
-|---|---|
-| [`claude/`](claude/README.md) | The Claude Code plugin. Install, use and develop it: see [claude/README.md](claude/README.md). |
-| [`dsh/`](dsh/README.md) | The DSH plugin (`pm-runtime-dsh`): see [dsh/README.md](dsh/README.md). |
-| [`codex/`](codex/README.md) | The Codex CLI plugin, listed in `.agents/plugins/marketplace.json`: see [codex/README.md](codex/README.md). |
-| `core/` | The host-independent rules: the state model, the focus stack, rendering, the quote check, the tools and the method text. No I/O. |
-| `scripts/sync-core.mjs` | Copies `core/` into each plugin's `src/` (a plugin installed from a marketplace gets only its own folder). |
-| `DESIGN.md` | The reasoning. |
-
-## Install the Claude Code plugin
+## Claude Code
 
 ```
 claude plugin install pm-runtime --marketplace linxuhao/pm-runtime
 ```
 
-or `/plugin install pm-runtime --marketplace linxuhao/pm-runtime` at a session's prompt.
+Or `/plugin install pm-runtime --marketplace linxuhao/pm-runtime` at a session's prompt.
+Needs a Claude Code build with the function-hooks runtime. See [claude/README.md](claude/README.md).
 
-## Install the Codex plugin
+## DSH
+
+```
+dsh plugin --profile <profile> add "github:linxuhao/pm-runtime#path:dsh"
+```
+
+Then restart the profile. Needs DSH `>=0.2.2-rc.5 <0.3.0`, Node 24 and pnpm. See [dsh/README.md](dsh/README.md).
+
+## Codex CLI
 
 ```
 codex plugin marketplace add linxuhao/pm-runtime
 codex plugin add pm-runtime@pm-runtime
 ```
 
-Then trust its hooks once in `/hooks` (again after each update): see [codex/README.md](codex/README.md).
+Then trust its six hooks once in `/hooks`, and again after each update. Tested on Codex
+0.166.0. See [codex/README.md](codex/README.md).
+
+## What is in this repository
+
+| Folder | What it is |
+|---|---|
+| [`claude/`](claude/README.md) | The Claude Code plugin (`.claude-plugin/marketplace.json` lists it). |
+| [`dsh/`](dsh/README.md) | The DSH plugin, `pm-runtime-dsh`. |
+| [`codex/`](codex/README.md) | The Codex CLI plugin (`.agents/plugins/marketplace.json` lists it). |
+| `core/` | The host-independent rules: the state model, the focus stack, rendering, the quote check, the tools and the method text. No I/O. |
+| `scripts/sync-core.mjs` | Copies `core/` into each plugin's `src/` (a plugin installed from a marketplace gets only its own folder). |
+| `DESIGN.md` | The reasoning. |
+| `CHANGELOG.md` | What changed in each release. |
 
 ## Develop
 
 ```
+npm install                      # esbuild, for the DSH and Codex bundles
 npm run sync                     # after editing core/: refresh each plugin's copy
-npm test                         # copies match core/, then the core's, the DSH and the Codex adapters' unit tests
-npm run test:dsh                 # the DSH plugin on a real DSH process (needs npm install in dsh/)
+npm test                         # copies match core/, bundles match their sources, then the unit tests
+npm run build:dsh                # after editing dsh/adapter or core/: rebuild dsh/dist (committed)
 npm run build:codex              # after editing codex/adapter or core/: rebuild codex/dist (committed)
+npm run test:dsh                 # the DSH plugin on a real DSH process
 npm run test:codex               # the Codex plugin on the real codex binary (needs codex on PATH)
 claude plugin test ./claude
 claude plugin validate ./claude
 ```
 
 Edit `core/`, never a plugin's `src/`: those files are generated, and `npm test` fails while
-a copy differs from `core/`.
+a copy differs from `core/` or a committed bundle differs from what its sources build.
 
 ## License
 

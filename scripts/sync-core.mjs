@@ -9,7 +9,7 @@ import { join } from 'node:path'
 const ROOT = new URL('..', import.meta.url).pathname
 const CORE = 'core'
 /** Each plugin's vendored copy of core/, relative to the repository root. */
-const TARGETS = ['claude/src', 'dsh/src']
+const TARGETS = ['claude/src', 'dsh/src', 'codex/src']
 const header = (name) =>
   `// GENERATED from ${CORE}/${name} by scripts/sync-core.mjs. Do not edit: edit ${CORE}/${name} and run npm run sync.\n`
 

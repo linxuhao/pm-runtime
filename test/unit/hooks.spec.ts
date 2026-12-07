@@ -15,7 +15,8 @@ import { INIT_SPEC, runTool, SPECS } from '../../core/tools'
 const NOW = '2026-12-07T10:00:00Z'
 
 // The method as Claude Code users get it. It is their system-prompt section, held by the prompt
-// cache: a change to it is deliberate (last: one worker per node; a /goal is a stretch of the plan).
+// cache: a change to it is deliberate (last: the last /goal proposes ending before it completes; a
+// human asking to end with no proposal standing ends it).
 const CLAUDE_METHOD_FIXTURE = `# Working as the project's PM (pm-runtime)
 
 This session keeps a plan, and you keep its books with the pm_* tools. The human
@@ -75,8 +76,10 @@ Ending:
   ends your turn, so you wait for their answer instead of going on (a /goal loop included).
 - A /goal is one stretch of autonomous work inside the plan, and a plan can span several. When
   its objective is met, complete it the way the host asks: that does not end the plan, and is no
-  reason to propose ending it.
-- The plan ends only on the human's word: pm_end with their words as quote, or their /pm end.`
+  reason to propose ending it. When it also meets the plan's goal, in that same step call pm_end
+  to propose ending first, then complete the goal.
+- The plan ends only on the human's word: pm_end with their words as quote, or their /pm end.
+  When they ask to end it and no proposal stands, end it in that reply with their words as quote.`
 
 const memBackend = (): Backend => {
   const kept = new Map<Key, unknown>()
@@ -124,6 +127,18 @@ test('the method sends one worker per node, and a host goal finishing does not e
   }
   const end = SPECS.find(s => s.name === 'pm_end')!.description
   assert.match(end, /once the plan's goal is met\. A \/goal reaching its objective is not that/)
+})
+
+test('the method and pm_end agree: the last goal proposes ending before it completes; a human asking to end needs no proposal', () => {
+  for (const text of [methodText(CLAUDE_TERMS), methodText({ ...OTHER_TERMS, goal: 'A loop' })].map(t => t.replace(/\s+/g, ' '))) {
+    assert.match(text, /When it also meets the plan's goal, in that same step call pm_end to propose ending first, then complete the goal\./)
+    assert.match(text, /When they ask to end it and no proposal stands, end it in that reply with their words as quote\./)
+  }
+  // A host without a goal loop still gets the second rule.
+  assert.match(methodText(OTHER_TERMS).replace(/\s+/g, ' '), /When they ask to end it and no proposal stands, end it in that reply/)
+  const end = SPECS.find(s => s.name === 'pm_end')!.description
+  assert.match(end, /when it also meets the plan's goal, propose first and then complete the goal, in the same step/)
+  assert.match(end, /asking to end it in their latest message when no proposal stands/)
 })
 
 test('reflow fills each paragraph and bullet to the width, keeps a quoted phrase whole, and leaves headings and blank lines', () => {
@@ -360,6 +375,7 @@ test('pm_end with a quote ends on the latest proposal even once it was answered,
   const store = await planned()
   const ctx = { store, now: '2026-12-07T10:05:00Z' }
   await store.rememberPrompt('we are finished here, thanks', '2026-12-07T09:59:00Z')
+  await store.rememberPrompt('how did the bench go?', '2026-12-07T09:59:30Z')
   await assert.rejects(runTool('pm_end', { summary: 'done', quote: 'we are finished here' }, ctx), /propose first/)
   await runTool('pm_end', { summary: 'API shipped' }, { store, now: NOW })
   // Books an earlier version left: the model answered the proposal with pm_answer, which settled it.
@@ -372,12 +388,54 @@ test('pm_end with a quote ends on the latest proposal even once it was answered,
   assert.equal(await store.exists(), false)
 })
 
-test('pm_end with a quote after a withdrawn proposal asks for a new one', async () => {
+test('pm_end with a quote after a withdrawn proposal stands on no proposal: only the latest prompt ends it', async () => {
   const store = await planned()
   await runTool('pm_end', { summary: 'API shipped' }, { store, now: NOW })
+  await store.rememberPrompt('yes, close the plan', '2026-12-07T10:01:00Z')
   await runTool('pm_answer', { id: 'Q1', withdraw: true }, { store, now: NOW })
+  await store.rememberPrompt('wait, the docs first', '2026-12-07T10:02:00Z')
+  // The answer to the withdrawn proposal is no longer the latest word.
+  await assert.rejects(runTool('pm_end', { summary: 'done', quote: 'yes, close the plan' }, { store, now: '2026-12-07T10:03:00Z' }), /propose first/)
   await store.rememberPrompt('ok, now we can close the plan', '2026-12-07T10:03:00Z')
-  await assert.rejects(runTool('pm_end', { summary: 'done', quote: 'now we can close the plan' }, { store, now: '2026-12-07T10:04:00Z' }), /propose first/)
+  assert.match(await runTool('pm_end', { summary: 'done', quote: 'now we can close the plan' }, { store, now: '2026-12-07T10:04:00Z' }), /^The plan has ended/)
+})
+
+test('pm_end with no proposal ends the plan on a quote from the human\'s latest prompt, and only from it', async () => {
+  const store = await planned()
+  const ctx = { store, now: '2026-12-07T10:05:00Z' }
+  await store.rememberPrompt('we are finished here, end the plan', '2026-12-07T10:01:00Z')
+  await store.rememberPrompt('one more thing: is the bench green?', '2026-12-07T10:02:00Z')
+  // An earlier prompt does not count, however clear.
+  await assert.rejects(runTool('pm_end', { summary: 'done', quote: 'we are finished here, end the plan' }, ctx),
+    (e: unknown) => e instanceof PmError && /propose first/.test(e.message) && /latest message/.test(e.message))
+  // Nor do words the human never typed, nor a quote of nothing.
+  await store.rememberPrompt('ok, we\'re done, end the plan', '2026-12-07T10:03:00Z')
+  await assert.rejects(runTool('pm_end', { summary: 'done', quote: 'the human approved ending' }, ctx), /propose first/)
+  await assert.rejects(runTool('pm_end', { summary: 'done', quote: '   ' }, ctx), /propose first/)
+  assert.equal(await store.exists(), true)
+  // The latest prompt does, folded as any quote is.
+  assert.match(await runTool('pm_end', { summary: 'search shipped', quote: 'We’re done, END the plan' }, ctx), /^The plan has ended/)
+  assert.equal(await store.exists(), false)
+  assert.match((await store.readLog(1))[0]!.text, /^search shipped \(the human: We’re done, END the plan\)$/)
+})
+
+test('pm_end with no proposal takes a short quote only as the whole latest prompt or a whole line of it', async () => {
+  for (const [prompt, quote, ends] of [
+    ['end it', 'end it', true],
+    ['looks good.\nend it\nthanks', 'end it', true],
+    ['please end it now', 'end it', false],
+  ] as const) {
+    const store = await planned()
+    await store.rememberPrompt(prompt, '2026-12-07T10:01:00Z')
+    const run = runTool('pm_end', { summary: 'done', quote }, { store, now: '2026-12-07T10:02:00Z' })
+    if (ends) assert.match(await run, /^The plan has ended/, prompt)
+    else await assert.rejects(run, /propose first/, prompt)
+  }
+  // A short quote that was a whole earlier prompt is not the latest one.
+  const store = await planned()
+  await store.rememberPrompt('end it', '2026-12-07T10:01:00Z')
+  await store.rememberPrompt('actually, what about the docs?', '2026-12-07T10:02:00Z')
+  await assert.rejects(runTool('pm_end', { summary: 'done', quote: 'end it' }, { store, now: '2026-12-07T10:03:00Z' }), /propose first/)
 })
 
 test('pm_done pops the node when it is on top of the focus stack, and says where focus is back to', async () => {

@@ -5,7 +5,8 @@
 //
 // Two processes on one DSH home: the first runs pm_init → plan → [pm] lines → a worker's
 // dispatch and report → a compaction and its brief → /pm decide → a goal round whose pm_end
-// proposal ends the turn and pauses the goal. The second resumes the session (the books come
+// proposal ends the turn and pauses the goal → a last goal that also meets the plan's goal, whose
+// round proposes ending and completes the goal in one step. The second resumes the session (the books come
 // back) and forks it at an earlier turn (the fork's books stop at the cut).
 //
 //   node --test dsh/test/e2e.test.mjs        (after `node dsh/build.mjs`)
@@ -57,6 +58,10 @@ export function apply(ctx) {
         () => once('status1', () => tool('status1', 'pm_status', {})),
         () => once('reviewed', () => say('REVIEWED')))
       ?? when(text, 'H3 after compaction', () => once('ack3', () => say('ACK3')))
+      ?? when(text, 'H8 the last stretch',
+        () => once('propose2', () => [say('PROPOSING'), tool('propose2', 'pm_end', { summary: 'search shipped' }), goalDone('complete2')]),
+        () => once('closing', () => say('CLOSING')),
+        () => once('after-close', () => say('SHOULD_NOT_RUN2')))
       ?? when(text, 'H4 finish',
         () => once('propose', () => tool('propose', 'pm_end', { summary: 'search shipped' })),
         () => once('after-end', () => say('SHOULD_NOT_RUN')))
@@ -69,24 +74,29 @@ export function apply(ctx) {
       ?? when(text, 'H5 where are we',
         () => once('status2', () => tool('status2', 'pm_status', {})),
         () => once('resumed', () => say('RESUMED')));
+  let rootAgent;
+  const goalDone = id => { const g = ctx.goals.get(rootAgent); return tool(id, 'update_goal', { goal_id: g.id, revision: g.revision, action: 'complete' }); };
   class Fixture extends LlmAdapter {
     async resolveModel(provider, model) { return { provider, id: model, name: model, context: { contextWindow: 64000 }, defaultMaxTokens: 1024 }; }
     async *stream(options) {
       const text = JSON.stringify(options.messages);
       const tools = (options.tools ?? []).map(t => t.name);
-      let block;
-      if (!tools.length) block = say('Fixture summary of the conversation.');
-      else if ([ROOT, FORK, FORK2].includes(options.sessionId)) block = first(text) ?? say('IDLE');
-      else if (text.includes('WORKER_FOR n1')) block = say('WORKER_DONE n1: API built, tests pass');
-      else block = say('CHILD_IDLE');
-      await post('/request', { session: options.sessionId, tools, text, answer: block });
-      if (block.type === 'text') said.add(block.text);
-      yield { type: 'block-start', index: 0, blockType: block.type };
-      if (block.type === 'text') yield { type: 'text-delta', index: 0, text: block.text };
-      else yield { type: 'tool-call-delta', index: 0, id: block.id, name: block.name, argumentsDelta: block.arguments };
-      yield { type: 'block-end', index: 0, block };
+      let answer;
+      if (!tools.length) answer = say('Fixture summary of the conversation.');
+      else if ([ROOT, FORK, FORK2].includes(options.sessionId)) answer = first(text) ?? say('IDLE');
+      else if (text.includes('WORKER_FOR n1')) answer = say('WORKER_DONE n1: API built, tests pass');
+      else answer = say('CHILD_IDLE');
+      const blocks = [answer].flat();
+      await post('/request', { session: options.sessionId, tools, text, answer });
+      for (const [index, block] of blocks.entries()) {
+        if (block.type === 'text') said.add(block.text);
+        yield { type: 'block-start', index, blockType: block.type };
+        if (block.type === 'text') yield { type: 'text-delta', index, text: block.text };
+        else yield { type: 'tool-call-delta', index, id: block.id, name: block.name, argumentsDelta: block.arguments };
+        yield { type: 'block-end', index, block };
+      }
       yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 20 } };
-      yield { type: 'finish', reason: { kind: block.type === 'text' ? 'stop' : 'tool-calls' } };
+      yield { type: 'finish', reason: { kind: blocks.some(b => b.type === 'tool-call') ? 'tool-calls' : 'stop' } };
     }
   }
   ctx.llm.registerAdapter(['fixture'], new Fixture());
@@ -103,6 +113,7 @@ export function apply(ctx) {
     const facts = {};
     if (PHASE === 'first') {
       const { agent } = await ctx.agents.create({ sessionId: ROOT, agentOptions: opts, meta: { cwd: process.cwd() } });
+      rootAgent = agent;
       await turn(agent, 'H1 ship search this week, with an API first', 'PLANNED');
       await turn(agent, 'H2 build the API now', 'DISPATCHED');
       facts.reviewed = await until(() => said.has('REVIEWED'));
@@ -122,6 +133,18 @@ export function apply(ctx) {
       await agent.whenIdle();
       facts.goal = ctx.goals.get(agent)?.phase;
       facts.afterEnd = said.has('SHOULD_NOT_RUN');
+      // The human clears that goal and sets the last stretch: its round proposes ending and completes
+      // the goal in the same step, so the goal must still be active (its revision unchanged) for the
+      // completion, and the turn ends after the closing message the completion asks for.
+      const paused = ctx.goals.get(agent);
+      ctx.goals.clear(agent, { id: paused.id, revision: paused.revision });
+      ctx.goals.create(agent, { objective: 'H8 the last stretch: finish the docs, which completes the plan' });
+      facts.lastRound = await until(() => said.has('CLOSING'), 10000);
+      await agent.whenIdle();
+      await sleep(1500);
+      await agent.whenIdle();
+      facts.goal2 = ctx.goals.get(agent)?.phase;
+      facts.afterClose = said.has('SHOULD_NOT_RUN2');
     } else {
       const { agent } = await ctx.agents.resume({ resumeSessionId: ROOT, agentOptions: opts });
       await turn(agent, 'H5 where are we after the restart?', 'RESUMED');
@@ -252,7 +275,17 @@ test('pm-runtime on a real DSH: plan, [pm] lines, a worker, compaction, pm_end w
     assert.match(result('propose').text, /^Proposed ending as Q1\.[\s\S]*\/goal resume/)
     assert.equal(one.done.afterEnd, false, 'the model was asked to go on after pm_end')
     assert.equal(one.done.goal, 'paused')
-    assert.equal(root.filter(r => r.text.includes('"propose"')).length, 0, 'no request after the pm_end proposal in its turn')
+    assert.equal(root.filter(r => r.text.includes('"propose"') && !r.text.includes('H8 the last stretch')).length, 0, 'no request after the pm_end proposal in its turn')
+
+    // The last goal: pm_end proposes, then update_goal completes it in the same step; the goal ends
+    // complete (not paused), the closing step runs, and nothing after it.
+    assert.match(result('propose2').text, /^Proposed ending as Q1\./)
+    assert.doesNotMatch(result('complete2').text, /stale|cannot|error/i, fail(`update_goal failed: ${result('complete2').text}`))
+    assert.ok(one.done.lastRound, fail('the last goal\'s round never reached its closing message'))
+    assert.equal(one.done.goal2, 'complete', fail('the last goal is not complete'))
+    assert.equal(one.done.afterClose, false, 'the model was asked to go on after the closing message')
+    assert.match(root.find(r => r.text.includes('"complete2"'))?.text ?? '', /<goal_complete>/, 'the closing step had the goal-complete notice')
+    assert.equal(root.filter(r => r.text.includes('"complete2"')).length, 1, 'one step after the proposal: the closing message')
 
     // ---- the second process: resume, then a fork ----------------------------------------------
     const two = await runPhase(dir, 'resume', server)

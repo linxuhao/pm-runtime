@@ -95,6 +95,8 @@ export class Books {
   queuedEpoch: number | undefined
   /** Whether this session's events carry a pointer to its own books (a fork's first step writes one). */
   pointed = false
+  /** A pm_end proposal in this turn: an active goal is paused when the turn stops. */
+  pauseGoalAtStop = false
   /** Children seen, and children that compacted. */
   readonly checked = new Set<string>()
   readonly compactedChildren = new Set<string>()
@@ -304,26 +306,42 @@ export class PmRuntime {
     // The result's meta carries the pointer into this session's events.
     books.pointed = true
     // A proposal to end waits for the human: the turn ends, and an active goal stops sending
-    // the model back (paused, so the human can resume it).
+    // the model back (paused, so the human can resume it). Paused when the turn stops, not now:
+    // the last goal, which also meets the plan's goal, is completed in this same step, and a pause
+    // now would change its revision under that completion.
     if (name === 'pm_end' && !input.quote) {
       exec.concludeTurn?.()
-      text += this.pauseGoal(agent)
+      books.pauseGoalAtStop = true
+      if (this.goalActive(agent)) {
+        text += '\nIf the session\'s goal is still active when this turn ends, it is paused while the human answers; ' +
+          'then tell them /goal resume continues it.'
+      }
     }
     return { text, pm: books.pointer() }
   }
 
-  /** Pauses the session's active goal; answers a line for the model, empty when none was active. */
-  pauseGoal(agent: DshAgent): string {
+  goalActive(agent: DshAgent): boolean {
+    try {
+      return this.deps.goals?.()?.get(agent)?.phase === 'active'
+    } catch {
+      return false
+    }
+  }
+
+  /** agent/turn-stopping: after a pm_end proposal, pauses the session's goal if it is still active. */
+  turnStopping(payload: { agent: DshAgent }): void {
+    const agent = payload.agent
+    const books = isChild(agent.session) ? undefined : this.books.get(agent.session.id)
+    if (!books?.pauseGoalAtStop) return
+    books.pauseGoalAtStop = false
     try {
       const goals = this.deps.goals?.()
       const view = goals?.get(agent)
-      if (!goals || view?.phase !== 'active') return ''
+      if (!goals || view?.phase !== 'active') return
       goals.pause(agent, { id: view.id, revision: view.revision })
       this.count('goal-paused')
-      return '\nThe session\'s goal is paused while the human answers; tell them /goal resume continues it.'
     } catch (error) {
       this.warn('goal pause', error)
-      return ''
     }
   }
 
@@ -499,7 +517,10 @@ export class PmRuntime {
         if (await books.store.exists()) await countCompaction(books.store)
       }, event.seq).catch(error => this.warn('compaction', error))
     }
-    if (event.type === 'turn/start') Object.assign(books.turn, { work: 0, edits: 0, logged: false, dispatched: false })
+    if (event.type === 'turn/start') {
+      Object.assign(books.turn, { work: 0, edits: 0, logged: false, dispatched: false })
+      books.pauseGoalAtStop = false
+    }
     if (event.type === 'tool/call' && SUBAGENT_TOOLS.has(event.data?.name)) {
       try {
         const args = JSON.parse(event.data.arguments ?? '{}') as { prompt?: unknown; description?: unknown }

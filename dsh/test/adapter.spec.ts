@@ -284,22 +284,39 @@ test('the tool definitions keep to DSH\'s schema subset and render the text; the
 
 // ---- pm_end: the turn ends and an active goal is paused ----------------------------------------
 
-test('a pm_end proposal concludes the turn and pauses an active goal; agreeing ends the plan', async () => {
-  const { a, step, call, goal } = setup({ goals: { id: 'g1', revision: 4, phase: 'active' } })
+test('a pm_end proposal concludes the turn and pauses an active goal when the turn stops; agreeing ends the plan', async () => {
+  const { pm, a, step, call, goal } = setup({ goals: { id: 'g1', revision: 4, phase: 'active' } })
   await step(a, [human('Ship search')])
   await call('pm_init', { goal: 'Ship search' })
   const ended = { n: 0 }
   const proposal = await call('pm_end', { summary: 'all shipped' }, a, ended)
   assert.equal(ended.n, 1)
-  assert.deepEqual(goal.paused, [{ id: 'g1', revision: 4 }])
+  // Not yet: an update_goal complete in the same step must find the goal as it was.
+  assert.deepEqual(goal.paused, [])
   assert.match(proposal.text, /^Proposed ending as Q1\.[\s\S]*\/goal resume/)
+  pm.turnStopping({ agent: a })
+  assert.deepEqual(goal.paused, [{ id: 'g1', revision: 4 }])
+  // Once: a later turn stopping without a proposal leaves the goal alone.
+  pm.turnStopping({ agent: a })
+  assert.equal(goal.paused.length, 1)
   // A goal already paused, or none, is left alone.
   await call('pm_end', { summary: 'again' }, a, ended)
+  pm.turnStopping({ agent: a })
   assert.deepEqual([ended.n, goal.paused.length], [2, 1])
   await step(a, [human('yes, we are done here')])
   const end = await call('pm_end', { summary: 'all shipped', quote: 'yes, we are done here' }, a, ended)
   assert.equal(ended.n, 2, 'ending with the human\'s words does not end the turn')
   assert.match(end.text, /^The plan has ended/)
+})
+
+test('a goal completed in the proposal\'s step is not paused when the turn stops', async () => {
+  const { pm, a, step, call, goal } = setup({ goals: { id: 'g1', revision: 4, phase: 'active' } })
+  await step(a, [human('Ship search')])
+  await call('pm_init', { goal: 'Ship search' })
+  await call('pm_end', { summary: 'all shipped' })
+  goal.view = { id: 'g1', revision: 5, phase: 'complete' }
+  pm.turnStopping({ agent: a })
+  assert.deepEqual(goal.paused, [])
 })
 
 // ---- the per-step messages ---------------------------------------------------------------------

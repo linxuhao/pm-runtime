@@ -46,8 +46,9 @@ Restart the profile. `/pm doctor` in a session shows whether the hooks fire.
   worker's instructions and a `<pm-context>` block (the node, the decisions in force, the open
   questions). A line `review: n3` makes it a reviewer. A child without such a line is the
   model's own business and gets nothing. A worker that completes moves its node to review.
-- `pm_end` without the human's words proposes ending: it ends the turn and pauses an active
-  `/goal`, so the model really waits. The human resumes the goal with `/goal resume`.
+- `pm_end` without the human's words proposes ending: it ends the turn and, as the turn stops,
+  pauses a `/goal` still active, so the model really waits. The human resumes the goal with
+  `/goal resume`. A goal the model completes in the proposal's step stays complete.
 
 `/pm` verbs: `status` (default), `decide <text>`, `answer <id> <text>`, `end [summary]`, `doctor`.
 

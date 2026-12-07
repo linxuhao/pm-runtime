@@ -370,10 +370,14 @@ one that counts. `timestamps: false` turns all of it off.
 once the reply's calls have their results, and no Stop hook, including a `/goal` evaluator,
 can send the model back. So the model writes its proposal to the human in the same reply and
 then waits, instead of looping on a goal it believes is met. The human's agreement is
-quote-checked like a decision (`pm_end` with `quote`), but only against a standing proposal
-and only in words typed after it was asked: an old "looks good" cannot end the books. An
+quote-checked like a decision (`pm_end` with `quote`): against a standing proposal, only in
+words typed after it was asked, so an old "looks good" cannot end the books. With no proposal
+standing, a human who asks to end the plan is taken at their word, but only in their latest
+prompt (D8): the model need not propose and wait for a second "yes". An
 answer given through `/pm answer` on the proposal is kept as a prompt, so it can be quoted. Or
-the human types `/pm end`. An ended
+the human types `/pm end`. When the last `/goal` also meets the plan's goal, the model proposes
+ending and completes the goal in the same step (D7): a host that forbids tools after a goal's
+completion would otherwise leave no step for the proposal. An ended
 plan counts as none: `exists()` is false, `load()` refuses, the pin, the method section, the
 compaction brief and dispatch context stop, and `pm_init` starts clean books (archive too).
 The tools stay registered, so the tool list does not change.

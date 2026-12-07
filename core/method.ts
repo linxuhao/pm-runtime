@@ -93,8 +93,10 @@ Ending:
   ends your turn, so you wait for their answer instead of going on${t.goalLoop}.
 ${t.goal ? `- ${t.goal} is one stretch of autonomous work inside the plan, and a plan can span several. When
   its objective is met, complete it the way the host asks: that does not end the plan, and is no
-  reason to propose ending it.
-` : ''}- The plan ends only on the human's word: pm_end with their words as quote, or ${t.endCommand}.`
+  reason to propose ending it. When it also meets the plan's goal, in that same step call pm_end
+  to propose ending first, then complete the goal.
+` : ''}- The plan ends only on the human's word: pm_end with their words as quote, or ${t.endCommand}.
+  When they ask to end it and no proposal stands, end it in that reply with their words as quote.`
 
 /**
  * The rule that goes with the [time] lines: a section of its own, sent whether or not the

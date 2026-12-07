@@ -117,10 +117,12 @@ export const SPECS: Spec[] = [
     name: 'pm_end',
     description:
       'End this session\'s plan, or propose ending it once the plan\'s goal is met. A /goal reaching its objective ' +
-      'is not that: complete the goal as the host asks and go on with the plan. Without quote, a proposal: write it to the human in this ' +
+      'is not that: complete the goal as the host asks and go on with the plan; when it also meets the plan\'s goal, ' +
+      'propose first and then complete the goal, in the same step. Without quote, a proposal: write it to the human in this ' +
       'same reply, before the call (what was done, what is left open, what you suggest). The call records it as an ' +
       'open question and ENDS YOUR TURN, so you wait for the human instead of going on, under a /goal too. With ' +
-      'quote, the human\'s words agreeing to end it, verbatim: the plan ends and the [pm] lines stop; pm_init starts ' +
+      'quote, the human\'s words, verbatim, agreeing to end it after your proposal, or asking to end it in their latest ' +
+      'message when no proposal stands: the plan ends and the [pm] lines stop; pm_init starts ' +
       'a new plan when the human sets a new goal.',
     inputSchema: obj({ summary: str, quote: str }, ['summary']),
   },
@@ -268,9 +270,18 @@ export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): P
       }
       // Ending is final for these books: it answers the latest proposal, in words typed after it.
       // A proposal already answered still counts (books from before pm_answer refused it); a withdrawn one does not.
+      // With none standing, the human's own request ends it: words from their latest prompt only.
       const proposal = before.questions.findLast(q => q.end)
-      if (!proposal || proposal.status === 'withdrawn') throw new PmError('propose first: pm_end without quote, in a reply that tells the human; end it when they answer')
-      const quote = await needQuote(store, input.quote, proposal.asked_at)
+      let quote: string
+      if (proposal && proposal.status !== 'withdrawn') quote = await needQuote(store, input.quote, proposal.asked_at)
+      else {
+        const latest = (await store.promptRecords()).at(-1)?.text
+        if (typeof input.quote !== 'string' || latest === undefined || !findQuote(input.quote, [latest])) {
+          throw new PmError('propose first: pm_end without quote, in a reply that tells the human; end it when they answer. ' +
+            'Without a proposal, only the human\'s latest message asking to end the plan ends it, quoted verbatim')
+        }
+        quote = input.quote.trim()
+      }
       after = endPlan(before, summary, now, quote)
       reply = 'The plan has ended; the [pm] lines stop. Tell the human in one line. pm_init starts a new plan ' +
         'only when they set a new goal. If a /goal is still set, they can clear it with /goal clear.'

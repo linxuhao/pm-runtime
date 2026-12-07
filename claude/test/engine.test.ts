@@ -384,9 +384,10 @@ test('/pm end ends the plan for the human, no quote needed', async ($, on) => {
   expect((await pm($, 'status')).text).toContain('plan has ended (shipped, thanks)')
 })
 
-test('ending needs a standing proposal, and words the human typed after it', async ($, on) => {
+test('ending needs a standing proposal and words typed after it, or the human\'s latest prompt asking for it', async ($, on) => {
   await seeded($, on)
   await say($, 'all good, we are finished here')
+  await say($, 'is the bench green?')
   // No proposal yet: the human's earlier words do not end the books.
   expect((await call($, 'pm_end', { summary: 'done', quote: 'we are finished here' })).deny).toContain('propose first')
   await call($, 'pm_end', { summary: 'search shipped' })
@@ -399,6 +400,13 @@ test('ending needs a standing proposal, and words the human typed after it', asy
   // pm_answer does not settle the proposal: it points to pm_end, which still ends it after.
   expect((await call($, 'pm_answer', { id: 'Q1', answer: 'agreed', quote: 'yes, wrap it up' })).deny).toContain('pm_end with the human\'s words as quote')
   expect((await call($, 'pm_end', { summary: 'done', quote: 'yes, wrap it up' })).result).toContain('The plan has ended')
+})
+
+test('with no proposal, the human\'s latest prompt asking to end the plan ends it in one call', async ($, on) => {
+  await seeded($, on)
+  await say($, 'we\'re done, end the plan')
+  expect((await call($, 'pm_end', { summary: 'search shipped', quote: 'we\'re done, end the plan' })).result).toContain('The plan has ended')
+  expect((await kept($, 'project')).ended?.quote).toBe('we\'re done, end the plan')
 })
 
 test('a reload of the mod does not send the brief again; a new session does', async ($, on) => {

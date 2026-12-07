@@ -27,6 +27,8 @@ export function apply(ctx: any, config: Config = {}) {
   ctx.on('session/event', (session: any, event: any) => pm.sessionEvent(session, event))
   ctx.on('subagent/start', (info: any) => pm.subagentStart(info))
   ctx.on('subagent/end', (info: any) => void pm.subagentEnd(info))
+  // A pm_end proposal pauses an active goal here, once the step's other calls (update_goal) ran.
+  ctx.on('agent/turn-stopping', (payload: any) => pm.turnStopping(payload))
   // Belt and braces: a child that somehow sees a pm_* tool is refused before it runs.
   ctx.tools.guard((exec: any) => (PM_TOOL.test(exec.name) && exec.agent && isChild(exec.agent.session) ? REFUSAL : undefined))
 

@@ -34,6 +34,15 @@ export const rememberEarly = (pending: Pending, text: string, at: string): void 
 }
 
 /**
+ * The human's words that reach the model as no prompt of theirs (a /goal's objective): kept, so a
+ * decision can quote them, with the plan's prompts, or until pm_init when there is no plan yet.
+ */
+export const rememberWords = async (store: Store, pending: Pending, text: string, now: string): Promise<void> => {
+  if (await store.exists()) await store.rememberPrompt(text, now)
+  else rememberEarly(pending, text, now)
+}
+
+/**
  * A prompt the human typed while the session has a plan: kept, so a decision can quote it,
  * and answered with the block the model reads beside it: the [pm] lines, after the whole
  * brief when the conversation may not hold it (fresh). The nudges waiting are shown once.

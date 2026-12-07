@@ -2,7 +2,7 @@
 // and moves between releases; the rules live in src/.
 import { atom, read, update, type Register } from 'claude-code'
 
-import { afterCompaction, countTurn, dispatchNode, freshPending, promptContext, recordDispatch, recordReport, rememberEarly, runCommand, runPmTool, turnNudges, workerCompactionContext, calledNode } from '../src/hooks'
+import { afterCompaction, countTurn, dispatchNode, freshPending, promptContext, recordDispatch, recordReport, rememberEarly, rememberWords, runCommand, runPmTool, turnNudges, workerCompactionContext, calledNode } from '../src/hooks'
 import { PmError, type Project } from '../src/model'
 import { renderPmContext } from '../src/render'
 import { formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/time'
@@ -21,6 +21,8 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit'])
 /** Calls that do the work itself; reading and searching with the human is exploration. */
 const WORK_TOOLS = new Set([...EDIT_TOOLS, 'Bash'])
 const HUMAN_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
+/** What Claude Code's /goal takes as clearing the goal (a bare /goal shows it); any other text is its condition. */
+const GOAL_CONTROLS = new Set(['clear', 'stop', 'off', 'reset', 'none', 'cancel'])
 
 // The session's books, kept with the transcript (see src/store.ts). Literal refs: the
 // validator lists every value a module reads and writes.
@@ -109,6 +111,15 @@ async function setKept($: any, key: Key, value: any): Promise<void> {
 /** A store over this dispatch's $ (a $ is not kept past its hook). */
 async function ensure($: any): Promise<Store> {
   return new Store({ get: key => getKept($, key), set: (key, value) => setKept($, key, value) })
+}
+
+/** A /goal's condition is the human's words: kept, so a decision can quote it. Not a control word. */
+async function rememberGoal($: any, args: string): Promise<void> {
+  const objective = args.trim()
+  if (!objective || GOAL_CONTROLS.has(objective.toLowerCase())) return
+  count('prompt.submit:goal')
+  const s = await ensure($)
+  await serial(() => rememberWords(s, S.pending, objective, now()))
 }
 
 async function load($: any): Promise<Project | undefined> {
@@ -287,6 +298,8 @@ export const register: Register = (on, options) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    // A /goal's condition is the human's words; the command goes on as typed, with nothing added.
+    if (e.command?.name === 'goal' && HUMAN_ORIGINS.has(e.origin?.kind)) await rememberGoal($, e.command.args)
     if (e.command || e.isMeta) return next(e)
     // Every message the model gets as a user turn carries the time; it is new text, never a rewrite.
     const time = S.stamps ? [stampAt(await clockNow($))] : []

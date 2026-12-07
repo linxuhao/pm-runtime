@@ -208,6 +208,33 @@ test('the prompt that set the goal, typed before pm_init, can be quoted', async 
   expect(JSON.stringify(ok)).toContain('Recorded D1')
 })
 
+/** A typed /goal as prompt.submit sees it: the command's line, with the command named. */
+const goal = ($: any, args: string) =>
+  $.prompt.submit({ text: `/goal ${args}`.trim(), command: { name: 'goal', args }, wait: false, origin: { kind: 'composer' } } as any)
+
+test('a /goal objective is the human\'s words: quotable with or without a plan; the command gets nothing added', async ($, on) => {
+  engine(on)
+  await start($)
+  // Before pm_init it waits with the early prompts.
+  expect((await goal($, '所有测试通过，并推送到 main')).context ?? []).toEqual([])
+  await call($, 'pm_init', { goal: 'Ship search' })
+  expect(JSON.stringify(await call($, 'pm_decide', { text: 'push to main once green', quote: '所有测试通过，并推送到 main' }))).toContain('Recorded D1')
+  // With a plan it is kept at once.
+  expect((await goal($, 'ranking p95 under 50ms on the bench')).context ?? []).toEqual([])
+  expect(JSON.stringify(await call($, 'pm_decide', { text: 'p95 < 50ms is the bar', quote: 'ranking p95 under 50ms' }))).toContain('Recorded D2')
+})
+
+test('/goal clear and the other control words, a bare /goal, and other commands are not kept', async ($, on) => {
+  await seeded($, on)
+  for (const args of ['clear', 'Stop', 'off', 'reset', 'none', 'cancel', '', '  ']) await goal($, args)
+  await $.prompt.submit({ text: '/review the ranking diff', command: { name: 'review', args: 'the ranking diff' }, wait: false, origin: { kind: 'composer' } } as any)
+  // A /goal a plugin runs is not the human typing it.
+  await $.prompt.submit({ text: '/goal ship the ranking diff', command: { name: 'goal', args: 'ship the ranking diff' }, wait: false, origin: { kind: 'plugin', name: 'other' } } as any)
+  expect((await kept($, 'prompts')) ?? []).toEqual([])
+  expect(JSON.stringify(await call($, 'pm_decide', { text: 'clear', quote: 'clear' }))).toContain('quote not found')
+  expect(JSON.stringify(await call($, 'pm_decide', { text: 'review', quote: 'the ranking diff' }))).toContain('quote not found')
+})
+
 test('a session started again with books offers every tool again', async ($, on) => {
   const disk = await seeded($, on)
   const before = disk.tools.filter(t => t === 'pm_plan').length

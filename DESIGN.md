@@ -96,7 +96,11 @@ Rules:
   A quote under 6 letters (after folding case, width, spaces and punctuation) counts only
   as a whole prompt among the last 10: "ok" must not match "token", nor "可以" the question
   "这样可以吗？". Prompts typed before `pm_init` are kept in memory (the last 10) and join
-  the books at `pm_init`, so the prompt that set the goal can be quoted.
+  the books at `pm_init`, so the prompt that set the goal can be quoted. The objective of a
+  `/goal` the human types is their words too, though no prompt hook sees it as a prompt: Claude
+  Code's reaches `prompt.submit` as the command's arguments, DSH's as its `command/run` event,
+  and each is kept the same way, the command left as typed. A control word (`/goal clear`,
+  `pause`, `resume`) or a bare `/goal` is not. Codex's objective reaches no hook.
 - **The goal is the human's.** A `pm_plan` `goal` op needs a `quote` too, and the log keeps
   the old goal (AItelier `fd14d026c6`: a mandate must not change without a trace).
 - **The limit counts live books, not history** (AItelier `7a0fa0a0f9`: a node cap that

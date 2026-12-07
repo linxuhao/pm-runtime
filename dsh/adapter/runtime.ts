@@ -8,7 +8,7 @@ import { join } from 'node:path'
 
 import {
   calledNode, compactionBrief, countCompaction, countCompactionBrief, countTurn, dispatchNode, freshPending, promptContext, recordDispatch,
-  recordReport, rememberEarly, roundLines, runCommand, runPmTool, turnNudges, workerCompactionContext, type Pending, type TurnCounts,
+  recordReport, rememberEarly, rememberWords, roundLines, runCommand, runPmTool, turnNudges, workerCompactionContext, type Pending, type TurnCounts,
 } from '../src/hooks'
 import { methodText, reflow, TIME_RULE } from '../src/method'
 import { PmError } from '../src/model'
@@ -75,6 +75,16 @@ export const userMessage = (text: string, source: Record<string, unknown>): DshM
 
 const textOf = (m: DshMessage): string => m.content.map(b => (b.type === 'text' ? b.text ?? '' : '')).join('\n')
 export const isChild = (s: DshSession): boolean => s.header.origin === 'subagent'
+/**
+ * The objective a DSH /goal sets: "/goal <objective>" or "/goal edit <objective>". None for a bare
+ * /goal (show) or a control word (clear, pause, resume) filling the whole input, as dsh-command-goal parses it.
+ */
+const goalObjective = (args: string): string | undefined => {
+  const input = args.trim()
+  if (/^(clear|pause|resume|edit)?$/i.test(input)) return undefined
+  return /^edit\s/i.test(input) ? input.slice(4).trim() : input
+}
+
 /** Messages that are input to the main session (beside the human's): a goal round, a child's settlement or message. */
 const INPUT_KINDS = new Set(['user', 'goal', 'subagent-settled', 'agent-message'])
 
@@ -516,6 +526,13 @@ export class PmRuntime {
       void books.serial(async () => {
         if (await books.store.exists()) await countCompaction(books.store)
       }, event.seq).catch(error => this.warn('compaction', error))
+    }
+    // A /goal reaches the model as no message of the human's (DSH logs the command, it never enters a
+    // request): its objective is kept here, so a decision can quote it.
+    const objective = event.type === 'command/run' && event.data?.name === 'goal' && typeof event.data.args === 'string' ? goalObjective(event.data.args) : undefined
+    if (objective) {
+      this.count('goal-objective')
+      void books.serial(() => rememberWords(books.store, books.pending, objective, this.iso()), event.seq).catch(error => this.warn('goal objective', error))
     }
     if (event.type === 'turn/start') {
       Object.assign(books.turn, { work: 0, edits: 0, logged: false, dispatched: false })

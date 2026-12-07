@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 
 import {
   afterCompaction, calledNode, countCompaction, countCompactionBrief, countTurn, dispatchNode, EARLY_PROMPTS, freshPending, promptContext, recordDispatch, recordReport, rememberEarly,
-  runCommand, runPmTool, turnNudges, workerCompactionContext,
+  rememberWords, runCommand, runPmTool, turnNudges, workerCompactionContext,
 } from '../../core/hooks'
 import { CLAUDE_TERMS, methodText, reflow, type HostTerms } from '../../core/method'
 import { PmError, type Project } from '../../core/model'
@@ -15,8 +15,8 @@ import { INIT_SPEC, runTool, SPECS } from '../../core/tools'
 const NOW = '2026-12-07T10:00:00Z'
 
 // The method as Claude Code users get it. It is their system-prompt section, held by the prompt
-// cache: a change to it is deliberate (last: the last /goal proposes ending before it completes; a
-// human asking to end with no proposal standing ends it).
+// cache: a change to it is deliberate (last: a temporary instruction is a temporary note, not a
+// decision).
 const CLAUDE_METHOD_FIXTURE = `# Working as the project's PM (pm-runtime)
 
 This session keeps a plan, and you keep its books with the pm_* tools. The human
@@ -44,6 +44,8 @@ Decisions:
   the human; do not work around it.
 - Your own conclusions are notes (pm_note), never decisions. A question only the human can
   settle is pm_ask, and you ask it in your reply too.
+- A temporary instruction ("not yet", "wait for me", "do it yourself this time") is a temporary
+  note (pm_note), not a decision: remove it when it no longer holds.
 
 Dispatch:
 - Content work with a clear intent and more than a few tool calls (implementing, investigating,
@@ -127,6 +129,12 @@ test('the method sends one worker per node, and a host goal finishing does not e
   }
   const end = SPECS.find(s => s.name === 'pm_end')!.description
   assert.match(end, /once the plan's goal is met\. A \/goal reaching its objective is not that/)
+})
+
+test('the method says a temporary instruction is a temporary note, not a decision, in every host\'s words', () => {
+  for (const text of [methodText(CLAUDE_TERMS), reflow(methodText(OTHER_TERMS))].map(t => t.replace(/\s+/g, ' '))) {
+    assert.ok(text.includes('- A temporary instruction ("not yet", "wait for me", "do it yourself this time") is a temporary note (pm_note), not a decision: remove it when it no longer holds. Dispatch:'))
+  }
 })
 
 test('the method and pm_end agree: the last goal proposes ending before it completes; a human asking to end needs no proposal', () => {
@@ -472,6 +480,16 @@ test('prompts before pm_init are kept in memory, the newest few, and pm_init sto
   assert.deepEqual([pending.early, pending.nudges], [[], []])
   assert.equal((await store.prompts()).at(-1), `prompt ${EARLY_PROMPTS + 1}`)
   await runPmTool('pm_decide', { text: 'twelve', quote: `prompt ${EARLY_PROMPTS + 1}` }, { store, now: NOW, pending })
+})
+
+test('words the human typed outside a prompt (a /goal objective) wait for pm_init, or are kept at once with a plan', async () => {
+  const store = new Store(memBackend())
+  const pending = freshPending()
+  await rememberWords(store, pending, 'all tests green, pushed', NOW)
+  assert.deepEqual(pending.early.map(p => p.text), ['all tests green, pushed'])
+  await runPmTool('pm_init', { goal: 'Ship search' }, { store, now: NOW, pending })
+  await rememberWords(store, pending, 'p95 under 50ms', NOW)
+  assert.deepEqual([pending.early, await store.prompts()], [[], ['all tests green, pushed', 'p95 under 50ms']])
 })
 
 test('a prompt with a plan is remembered and answered with the [pm] lines, after the brief when fresh; nudges show once', async () => {

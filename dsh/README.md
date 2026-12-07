@@ -41,6 +41,8 @@ Restart the profile. `/pm doctor` in a session shows whether the hooks fire.
   or the whole brief when the conversation does not hold it yet. Earlier messages are never
   rewritten. A `/goal` round gets `[time]` and the `[pm]` lines too, not the brief. A tool
   result gets a newer `[time]` once a minute has passed.
+- The objective of a `/goal` the human types (`/goal <objective>`, `/goal edit <objective>`) is
+  kept with their messages, so a decision can quote it. `clear`, `pause`, `resume` are not.
 - After a compaction, the next step carries the brief again.
 - A subagent whose prompt has a line `node: n3` is a worker on n3: its first step gets the
   worker's instructions and a `<pm-context>` block (the node, the decisions in force, the open

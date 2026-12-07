@@ -65,6 +65,8 @@ Decisions:
   the human; do not work around it.
 - Your own conclusions are notes (pm_note), never decisions. A question only the human can
   settle is pm_ask, and you ask it in your reply too.
+- A temporary instruction ("not yet", "wait for me", "do it yourself this time") is a temporary
+  note (pm_note), not a decision: remove it when it no longer holds.
 
 Dispatch:
 - Content work with a clear intent and more than a few tool calls (implementing, investigating,

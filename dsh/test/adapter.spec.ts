@@ -368,6 +368,32 @@ test('a goal round carries the nudges waiting, once; without a plan it gets the 
   await assert.rejects(call('pm_decide', { text: 'x', quote: 'continue the goal' }), /quote not found/)
 })
 
+test('a /goal objective is the human\'s words, quotable with or without a plan; a bare /goal, clear, pause, resume are not', async () => {
+  const { pm, a, root, emit, call } = setup()
+  await pm.agentCreated(a)
+  // What dsh-commands logs as the human runs a command; the objective never reaches the model as a message.
+  const command = (name: string, args: string) => emit(root, 'command/run', { commandId: `cmd-${root.events.length}`, name, args, source: { kind: 'user' } })
+  const settled = () => pm.books.get('root')!.chain
+  // Before pm_init it waits with the early prompts.
+  command('goal', '所有测试通过，并推送到 main')
+  await settled()
+  await call('pm_init', { goal: 'Ship search' })
+  assert.match((await call('pm_decide', { text: 'push to main once green', quote: '所有测试通过，并推送到 main' })).text, /Recorded D1/)
+  // With a plan it is kept at once; an edit's objective is the words after "edit".
+  command('goal', 'edit ranking p95 under 50ms on the bench')
+  // A control word counts only as the whole input: this is an objective.
+  command('goal', 'pause after verification')
+  for (const args of ['clear', 'PAUSE', 'resume', 'edit', '', '  ']) command('goal', args)
+  command('pm', 'status of the ranking work')
+  await settled()
+  assert.match((await call('pm_decide', { text: 'p95 < 50ms is the bar', quote: 'ranking p95 under 50ms' })).text, /Recorded D2/)
+  assert.match((await call('pm_decide', { text: 'pause after verification', quote: 'pause after verification' })).text, /Recorded D3/)
+  for (const quote of ['clear', 'pause', 'resume', 'edit', 'edit ranking p95', 'status of the ranking work']) {
+    await assert.rejects(call('pm_decide', { text: 'x', quote }), /quote not found/, quote)
+  }
+  assert.equal(pm.fired['goal-objective'], 3)
+})
+
 test('after a compaction the next step carries the brief, counted, and the human\'s next words get lines only', async () => {
   const { pm, a, root, step, call, emit } = setup()
   await step(a, [human('Ship search')])

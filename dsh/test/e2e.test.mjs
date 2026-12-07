@@ -136,9 +136,9 @@ export function apply(ctx) {
       // The human clears that goal and sets the last stretch: its round proposes ending and completes
       // the goal in the same step, so the goal must still be active (its revision unchanged) for the
       // completion, and the turn ends after the closing message the completion asks for.
-      const paused = ctx.goals.get(agent);
-      ctx.goals.clear(agent, { id: paused.id, revision: paused.revision });
-      ctx.goals.create(agent, { objective: 'H8 the last stretch: finish the docs, which completes the plan' });
+      // Typed as /goal commands: the objective is kept as the human's words, the clear is not.
+      facts.goalClear = (await ctx.commands.execute(agent, '/goal clear', [], AbortSignal.timeout(10000)))?.result?.kind;
+      facts.goalSet = (await ctx.commands.execute(agent, '/goal H8 the last stretch: finish the docs, which completes the plan', [], AbortSignal.timeout(10000)))?.result?.kind;
       facts.lastRound = await until(() => said.has('CLOSING'), 10000);
       await agent.whenIdle();
       await sleep(1500);
@@ -279,6 +279,13 @@ test('pm-runtime on a real DSH: plan, [pm] lines, a worker, compaction, pm_end w
 
     // The last goal: pm_end proposes, then update_goal completes it in the same step; the goal ends
     // complete (not paused), the closing step runs, and nothing after it.
+    assert.deepEqual([one.done.goalClear, one.done.goalSet], ['success', 'success'], fail('a /goal command failed'))
+    // The /goal objective the human typed is kept with their prompts, so a decision can quote it; /goal clear is not.
+    const prompts = readFileSync(join(books, 'pm-root.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
+      .filter(l => l.key === 'prompts').flatMap(l => [...(l.set ?? []), ...(l.push ?? [])]).map(p => p.text)
+    assert.ok(prompts.includes('H8 the last stretch: finish the docs, which completes the plan'), fail(`the /goal objective is not among the prompts: ${JSON.stringify(prompts)}`))
+    assert.ok(!prompts.includes('clear'), 'a /goal clear was kept as the human\'s words')
+    assert.match(one.done.doctor, /goal-objective: 1\b/)
     assert.match(result('propose2').text, /^Proposed ending as Q1\./)
     assert.doesNotMatch(result('complete2').text, /stale|cannot|error/i, fail(`update_goal failed: ${result('complete2').text}`))
     assert.ok(one.done.lastRound, fail('the last goal\'s round never reached its closing message'))

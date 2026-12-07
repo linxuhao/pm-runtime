@@ -47,7 +47,7 @@ const SCRIPT = {
     () => msg('PLANNED'),
   ],
   'H2 build the API': [
-    b => call(b, 'spawn_agent', { message: 'node: n1\nWORKER_FOR n1: build the API' }),
+    b => call(b, 'spawn_agent', { message: 'node: n1\nWORKER_FOR n1: build the API', fork_context: true }),
     (b, after) => call(b, 'wait_agent', { targets: [JSON.parse(lastOutput(after)).agent_id], timeout_ms: 60000 }),
     () => msg('DISPATCHED'),
   ],
@@ -184,7 +184,7 @@ test('pm-runtime on codex: plan, [pm] lines, a worker, the D10 refusal, ending, 
   const brief = messages(childReq.body).filter(m => m.role === 'user').map(m => m.text).join('\n')
   assert.match(brief, /^node: n1\nWORKER_FOR n1: build the API\n\nYou are a worker on a project/m)
   assert.match(brief, /<pm-context>\nProject goal: Ship search\nNode n1: API/)
-  assert.ok(!messages(childReq.body).some(m => /\[pm\] goal/.test(m.text)), 'a worker gets no [pm] lines')
+  assert.ok(!messages(childReq.body).some(m => /\[pm\] goal|H1 ship search/.test(m.text)), 'a worker starts fresh: not the PM\'s thread, no [pm] lines')
   assert.equal(node(root, 'n1').state, 'review', 'the report moved n1 to review')
   assert.ok(books(root).log.some(l => l.kind === 'report' && /WORKER_DONE n1/.test(l.text)))
 

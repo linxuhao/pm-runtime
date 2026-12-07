@@ -1412,10 +1412,10 @@ var turnOf = (state2, turnId) => {
 };
 var spawnText = (input2) => typeof input2?.message === "string" ? input2.message : Array.isArray(input2?.items) ? input2.items.map((i) => typeof i?.text === "string" ? i.text : "").join("\n") : "";
 var withAppended = (input2, text2) => {
-  if (typeof input2?.message === "string" || !Array.isArray(input2?.items)) return { ...input2, message: `${input2?.message ?? ""}
+  if (typeof input2?.message === "string" || !Array.isArray(input2?.items)) return { ...input2, fork_context: false, message: `${input2?.message ?? ""}
 
 ${text2}` };
-  return { ...input2, items: [...input2.items, { type: "text", text: text2 }] };
+  return { ...input2, fork_context: false, items: [...input2.items, { type: "text", text: text2 }] };
 };
 var parsed = (v) => {
   if (typeof v !== "string") return v;

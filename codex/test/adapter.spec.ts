@@ -193,14 +193,16 @@ test('a spawn with a node: line gets the worker text and <pm-context>; its repor
   await h.hook({ hook_event_name: 'UserPromptSubmit', turn_id: 't2', prompt: 'build the API now' })
   // The model's own exploration agent is not ours.
   assert.equal(await h.hook({ hook_event_name: 'PreToolUse', turn_id: 't2', tool_name: 'spawn_agent', tool_use_id: 'c0', tool_input: { message: 'look around' } }), undefined)
-  const pre: any = await h.hook({ hook_event_name: 'PreToolUse', turn_id: 't2', tool_name: 'spawn_agent', tool_use_id: 'c1', tool_input: { message: 'node: n1\nbuild the API', fork_context: false } })
+  const pre: any = await h.hook({ hook_event_name: 'PreToolUse', turn_id: 't2', tool_name: 'spawn_agent', tool_use_id: 'c1', tool_input: { message: 'node: n1\nbuild the API', fork_context: true, agent_type: 'worker' } })
   assert.equal(pre.hookSpecificOutput.permissionDecision, 'allow')
   const input = pre.hookSpecificOutput.updatedInput
-  assert.equal(input.fork_context, false)
+  assert.equal(input.fork_context, false, 'a worker starts in a fresh context, not with the PM\'s thread')
+  assert.equal(input.agent_type, 'worker')
   assert.ok(input.message.startsWith(`node: n1\nbuild the API\n\n${WORKER_TEXT}\n\n<pm-context>\nProject goal: Ship search\nNode n1: API`))
   // A spawn sent as items gets the block as one more text item.
   const items: any = await h.hook({ hook_event_name: 'PreToolUse', turn_id: 't2', tool_name: 'spawn_agent', tool_use_id: 'c2', tool_input: { items: [{ type: 'text', text: 'review: n1\ncheck it' }] } })
   assert.equal(items.hookSpecificOutput.updatedInput.items.length, 2)
+  assert.equal(items.hookSpecificOutput.updatedInput.fork_context, false)
   assert.ok(items.hookSpecificOutput.updatedInput.items[1].text.startsWith(REVIEWER_TEXT))
   await h.hook({ hook_event_name: 'PostToolUse', turn_id: 't2', tool_name: 'spawn_agent', tool_use_id: 'c1', tool_response: '{"agent_id":"a1","nickname":"Erdos"}' })
   let b = await h.books()

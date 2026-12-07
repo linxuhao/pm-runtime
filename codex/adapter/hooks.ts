@@ -73,10 +73,14 @@ const spawnText = (input: any): string =>
     ? input.message
     : Array.isArray(input?.items) ? input.items.map((i: any) => (typeof i?.text === 'string' ? i.text : '')).join('\n') : ''
 
-/** The spawn's input with text appended to its message (or to its last text item). */
+/**
+ * The spawn's input with text appended to its message (or as one more text item), in a fresh
+ * context: a worker that inherits the PM's thread (fork_context) reads the method and the [pm]
+ * lines as its own, and acts as the PM (seen live: it dispatched workers of its own).
+ */
 const withAppended = (input: any, text: string): any => {
-  if (typeof input?.message === 'string' || !Array.isArray(input?.items)) return { ...input, message: `${input?.message ?? ''}\n\n${text}` }
-  return { ...input, items: [...input.items, { type: 'text', text }] }
+  if (typeof input?.message === 'string' || !Array.isArray(input?.items)) return { ...input, fork_context: false, message: `${input?.message ?? ''}\n\n${text}` }
+  return { ...input, fork_context: false, items: [...input.items, { type: 'text', text }] }
 }
 
 /** What a tool response says, whether Codex hands it over as an object or as JSON text. */

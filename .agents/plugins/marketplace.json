@@ -1,0 +1,12 @@
+{
+  "name": "pm-runtime",
+  "interface": { "displayName": "pm-runtime" },
+  "plugins": [
+    {
+      "name": "pm-runtime",
+      "source": { "source": "local", "path": "./codex" },
+      "policy": { "installation": "AVAILABLE" },
+      "category": "Productivity"
+    }
+  ]
+}

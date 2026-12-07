@@ -1,0 +1,13 @@
+{
+  "name": "pm-runtime",
+  "version": "0.1.0",
+  "description": "Keeps a long, human-led Codex session on plan: a plan tree, a focus stack with detours, the human's decisions, dispatch to subagents, and the time on every message.",
+  "keywords": ["project-management", "planning", "subagents"],
+  "interface": {
+    "displayName": "pm-runtime",
+    "shortDescription": "A plan, a focus stack and the human's decisions for long Codex sessions",
+    "developerName": "linxuhao",
+    "category": "Productivity",
+    "websiteURL": "https://github.com/linxuhao/pm-runtime"
+  }
+}

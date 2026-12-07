@@ -234,13 +234,13 @@ test('a fork\'s first step carries a pointer to its own books, even with nothing
   forked.events.push({ type: 'session/end-seed', seq: forked.events.length, data: { inherited: true } })
   const fa = agent(forked)
   await pm.agentCreated(fa)
-  const goalRound: DshMessage = { id: 'g', role: 'user', content: [{ type: 'text', text: 'continue' }], source: { kind: 'goal' } }
-  const [first] = await step(fa, [goalRound])
+  // A step with only tool results: nothing else to say.
+  const [first] = await step(fa, [])
   assert.equal(text(first!), FORK_LINE)
   assert.equal(first!.source.pmSession, 'fork1')
-  assert.deepEqual(await step(fa, [goalRound]), [], 'once is enough')
+  assert.deepEqual(await step(fa, []), [], 'once is enough')
   // The source itself had its pointer from pm_init: it says nothing extra.
-  assert.deepEqual(await step(a, [goalRound]), [])
+  assert.deepEqual(await step(a, []), [])
 })
 
 // ---- tools: the root gets them, a subagent is refused ----------------------------------------
@@ -323,10 +323,32 @@ test('a human message gets [time]; with a plan the brief first, then [pm] lines;
   assert.match(text(second!), /\[pm\] n1 done when: p95 < 50ms/)
   assert.equal(second!.source.form, 'notice')
   assert.equal(second!.source.pmSession, 'root')
-  // A step with only tool results gets nothing; a goal round gets the time only.
+  // A step with only tool results gets nothing; a goal round gets the time and the [pm] lines, not the brief.
   assert.deepEqual(await step(a, []), [])
   const [round] = await step(a, [{ id: 'g', role: 'user', content: [{ type: 'text', text: 'continue the goal' }], source: { kind: 'goal' } }])
-  assert.match(text(round!), /^\[time\] [^\n]+$/)
+  assert.match(text(round!), /^\[time\] [^\n]+\n\[pm\] goal: Ship search\n\[pm\] focus: API\n\[pm\] n1 done when: p95 < 50ms\n/)
+  assert.ok(!text(round!).includes('<pm-brief>'))
+  assert.equal(round!.source.form, 'notice')
+})
+
+test('a goal round carries the nudges waiting, once; without a plan it gets the time only', async () => {
+  const { pm, a, root, step, call, emit } = setup()
+  const goalRound: DshMessage = { id: 'g', role: 'user', content: [{ type: 'text', text: 'continue the goal' }], source: { kind: 'goal' } }
+  const [before] = await step(a, [goalRound])
+  assert.match(text(before!), /^\[time\] [^\n]+$/)
+  await step(a, [human('Ship search')])
+  await call('pm_init', { goal: 'Ship search' })
+  await step(a, [human('go')])
+  emit(root, 'turn/start', { turn: 2 })
+  pm.toolResult({ agent: a, name: 'edit' })
+  emit(root, 'turn/end', { turn: 2, reason: 'completed' })
+  await pm.books.get('root')!.chain
+  const [round] = await step(a, [goalRound])
+  assert.match(text(round!), /\[pm\] your last turn changed files without a pm_log/)
+  const [again] = await step(a, [goalRound])
+  assert.doesNotMatch(text(again!), /without a pm_log/)
+  // A round's text is not the human's: it cannot be quoted.
+  await assert.rejects(call('pm_decide', { text: 'x', quote: 'continue the goal' }), /quote not found/)
 })
 
 test('after a compaction the next step carries the brief, counted, and the human\'s next words get lines only', async () => {

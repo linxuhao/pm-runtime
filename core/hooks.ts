@@ -44,11 +44,20 @@ export const promptContext = async (
   prompt: { text: string; now: string; fresh: boolean },
 ): Promise<string> => {
   await store.rememberPrompt(prompt.text, prompt.now)
+  const lines = await roundLines(store, pending)
+  return prompt.fresh ? `${renderBrief(await store.load(), (await store.runtime()).dispatches)}\n${lines}` : lines
+}
+
+/**
+ * The [pm] lines alone, for a round the host starts on its own (a goal loop's next round):
+ * not the human's words, so nothing is kept to quote. The nudges waiting are shown once.
+ */
+export const roundLines = async (store: Store, pending: Pending): Promise<string> => {
   const project = await store.load()
   const rt = await store.runtime()
   const lines = renderLines(project, { turnsSinceLog: rt.turns - rt.last_log_turn, nudges: pending.nudges, workers: rt.dispatches })
   pending.nudges.length = 0
-  return prompt.fresh ? `${renderBrief(project, rt.dispatches)}\n${lines}` : lines
+  return lines
 }
 
 /**

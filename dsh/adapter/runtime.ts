@@ -8,7 +8,7 @@ import { join } from 'node:path'
 
 import {
   calledNode, compactionBrief, countCompaction, countCompactionBrief, countTurn, dispatchNode, freshPending, promptContext, recordDispatch,
-  recordReport, rememberEarly, runCommand, runPmTool, turnNudges, workerCompactionContext, type Pending, type TurnCounts,
+  recordReport, rememberEarly, roundLines, runCommand, runPmTool, turnNudges, workerCompactionContext, type Pending, type TurnCounts,
 } from '../src/hooks'
 import { methodText, reflow, TIME_RULE } from '../src/method'
 import { PmError } from '../src/model'
@@ -377,6 +377,9 @@ export class PmRuntime {
         }))
         if (fresh) brief = books.epoch
       }
+    } else if (plan && messages.some(m => m.source?.kind === 'goal')) {
+      // A goal round: the model orients itself from the [pm] lines, as on a human's turn; the brief is the human's.
+      parts.push(await books.serial(() => roundLines(books.store, books.pending)))
     }
     // A fork's first step carries a pointer to its own books, so a fork of it finds them.
     if (!parts.length && !books.pointed && books.journal.rev > 0) parts.push(FORK_LINE)

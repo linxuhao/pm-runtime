@@ -39,7 +39,8 @@ Restart the profile. `/pm doctor` in a session shows whether the hooks fire.
 - Once a plan exists, the system prompt carries the method (how to work as the PM), and every
   message the human types gets a `[pm]` message after it: `[time]` and up to six `[pm]` lines,
   or the whole brief when the conversation does not hold it yet. Earlier messages are never
-  rewritten. A tool result gets a newer `[time]` once a minute has passed.
+  rewritten. A `/goal` round gets `[time]` and the `[pm]` lines too, not the brief. A tool
+  result gets a newer `[time]` once a minute has passed.
 - After a compaction, the next step carries the brief again.
 - A subagent whose prompt has a line `node: n3` is a worker on n3: its first step gets the
   worker's instructions and a `<pm-context>` block (the node, the decisions in force, the open

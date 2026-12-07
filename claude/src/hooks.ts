@@ -97,6 +97,7 @@ export const recordDispatch = async (
       ...rt,
       dispatches: { ...rt.dispatches, [agentId]: node },
       calls: toolUseId ? { ...rt.calls, [toolUseId]: node } : rt.calls,
+      kinds: { ...rt.kinds, [agentId]: (prior && rt.kinds[agentId]) || dispatch.kind },
     })
   }
   const kind = prior ? 'resume' : dispatch.kind === 'worker' ? 'dispatch' : 'review-dispatch'
@@ -151,15 +152,26 @@ export const compactionBrief = async (store: Store, project: Project): Promise<s
   return parts.join('\n')
 }
 
+/** Counts a compaction of the main conversation. */
+export const countCompaction = async (store: Store): Promise<void> => {
+  const rt = await store.runtime()
+  await store.saveRuntime({ ...rt, compactions: rt.compactions + 1 })
+}
+
+/** Counts a compaction brief that reached the conversation: a count behind the compactions shows one that was missed. */
+export const countCompactionBrief = async (store: Store): Promise<void> => {
+  const rt = await store.runtime()
+  await store.saveRuntime({ ...rt, compaction_briefs: rt.compaction_briefs + 1 })
+}
+
 /**
  * The main conversation compacted: counts it and answers the brief to append. The brief is
  * counted only once built, so a count behind the compactions shows a brief that was missed.
  */
 export const afterCompaction = async (store: Store): Promise<string> => {
-  const rt = await store.runtime()
-  await store.saveRuntime({ ...rt, compactions: rt.compactions + 1 })
+  await countCompaction(store)
   const brief = await compactionBrief(store, await store.load())
-  await store.saveRuntime({ ...(await store.runtime()), compaction_briefs: rt.compaction_briefs + 1 })
+  await countCompactionBrief(store)
   return brief
 }
 

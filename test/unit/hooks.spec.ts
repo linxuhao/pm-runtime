@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  afterCompaction, calledNode, countTurn, dispatchNode, EARLY_PROMPTS, freshPending, promptContext, recordDispatch, recordReport, rememberEarly,
+  afterCompaction, calledNode, countCompaction, countCompactionBrief, countTurn, dispatchNode, EARLY_PROMPTS, freshPending, promptContext, recordDispatch, recordReport, rememberEarly,
   runCommand, runPmTool, turnNudges, workerCompactionContext,
 } from '../../core/hooks'
 import { CLAUDE_TERMS, methodText, type HostTerms } from '../../core/method'
@@ -203,6 +203,32 @@ test('a compaction is counted and answered with the brief, the last log lines an
   assert.match(text, /\[pm\] The conversation was compacted\.[^\n]*$/)
   const rt = await store.runtime()
   assert.deepEqual([rt.compactions, rt.compaction_briefs], [1, 1])
+})
+
+test('the brief counts apart from the compaction, so a brief that never arrived shows as missed', async () => {
+  const store = await planned()
+  await countCompaction(store)
+  await countCompaction(store)
+  await countCompactionBrief(store)
+  const rt = await store.runtime()
+  assert.deepEqual([rt.compactions, rt.compaction_briefs], [2, 1])
+})
+
+test('what an agent was dispatched as is kept past its report; a runtime saved without it still loads', async () => {
+  const backend = memBackend()
+  const store = new Store(backend)
+  await runTool('pm_init', { goal: 'Ship search' }, { store, now: NOW })
+  await runTool('pm_plan', { ops: [{ op: 'add', title: 'API' }] }, { store, now: NOW })
+  // A runtime written before kinds were kept.
+  const { kinds: _k, ...old } = await store.runtime()
+  await backend.set('runtime', old)
+  assert.deepEqual((await store.runtime()).kinds, {})
+  await recordDispatch(store, { agentId: 'r1', node: 'n1', kind: 'reviewer', description: 'check' }, NOW)
+  await recordReport(store, { agentId: 'r1', kind: 'reviewer', status: 'completed', text: 'not done' }, { now: NOW })
+  assert.equal((await store.runtime()).kinds.r1, 'reviewer')
+  // It runs again; a host that cannot tell what it is says worker: the kind it was dispatched as stands.
+  await recordDispatch(store, { agentId: 'r1', kind: 'worker', description: 'runs again' }, NOW)
+  assert.equal((await store.runtime()).kinds.r1, 'reviewer')
 })
 
 test('a worker that compacts gets its node\'s facts again; an agent not dispatched gets nothing', async () => {

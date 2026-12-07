@@ -10,7 +10,7 @@ import { PassThrough } from 'node:stream'
 
 import { handle, type HookEnv, type HookInput } from '../adapter/hooks'
 import { breakStale, fileOf, historyOf, Journal, withLock } from '../adapter/journal'
-import { callTool, serve, toolList } from '../adapter/mcp'
+import { callTool, serve, toolList, VERSION } from '../adapter/mcp'
 import { codexHomeOfPlugin, codexHomeOfRollout, dataDirOf, forkSourceOf, withSession } from '../adapter/session'
 import { childRole, CODEX_TERMS, METHOD, PROPOSAL_DENIAL, PROPOSAL_NO_TURN, PROPOSAL_TURN_END, REFUSAL, REVIEWER_TEXT, WORKER_TEXT } from '../adapter/terms'
 import { methodText, TIME_RULE } from '../src/method'
@@ -421,4 +421,9 @@ test('breaking a stale lock looks again under a guard: a breaker that comes late
   await breakStale(lock)
   await breakStale(lock)
   assert.deepEqual(readdirSync(dir), [])
+})
+
+test('the MCP server reports the version in plugin.json', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../.codex-plugin/plugin.json', import.meta.url), 'utf8'))
+  assert.equal(VERSION, manifest.version)
 })

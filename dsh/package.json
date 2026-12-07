@@ -1,6 +1,6 @@
 {
   "name": "pm-runtime-dsh",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "description": "pm-runtime on DSH: a plan tree, a focus stack, the human's decisions, dispatch to subagents and the time on every message, for long human-led sessions.",
   "license": "MIT",
   "repository": {

@@ -1185,7 +1185,7 @@ var EDIT_TOOLS = /* @__PURE__ */ new Set(["apply_patch"]);
 var WORK_TOOLS = /* @__PURE__ */ new Set([...EDIT_TOOLS, "shell", "local_shell", "exec_command", "write_stdin"]);
 
 // codex/adapter/mcp.ts
-var VERSION = "0.1.0";
+var VERSION = "0.5.0";
 var NAMES = /* @__PURE__ */ new Set([INIT_SPEC.name, ...SPECS.map((s) => s.name)]);
 var toolList = () => [INIT_SPEC, ...SPECS].map((spec) => ({
   name: spec.name,

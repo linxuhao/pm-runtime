@@ -1,6 +1,6 @@
 {
   "name": "pm-runtime",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "description": "Keeps a long, human-led Codex session on plan: a plan tree, a focus stack with detours, the human's decisions, dispatch to subagents, and the time on every message.",
   "keywords": ["project-management", "planning", "subagents"],
   "interface": {

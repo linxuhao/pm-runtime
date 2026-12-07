@@ -5,7 +5,7 @@
   "scripts": {
     "sync": "node scripts/sync-core.mjs",
     "check": "node scripts/sync-core.mjs --check",
-    "test": "node scripts/sync-core.mjs --check && node codex/build.mjs --check && node --import ./test/unit/resolve.mjs --test 'test/unit/*.spec.ts' 'dsh/test/*.spec.ts' 'codex/test/*.spec.ts'",
+    "test": "node scripts/sync-core.mjs --check && node dsh/build.mjs --check && node codex/build.mjs --check && node --import ./test/unit/resolve.mjs --test 'test/unit/*.spec.ts' 'dsh/test/*.spec.ts' 'codex/test/*.spec.ts'",
     "build:dsh": "node dsh/build.mjs",
     "test:dsh": "node scripts/sync-core.mjs --check && node dsh/build.mjs && node --test dsh/test/e2e.test.mjs",
     "build:codex": "node codex/build.mjs",

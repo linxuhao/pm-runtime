@@ -10,11 +10,12 @@ export const fold = (s: string): string =>
     .replace(/[\s\p{P}]+/gu, '')
 
 /**
- * A quote shorter than this (folded) is found only as a whole prompt: "ok" must not match
- * "token", nor "可以" the question "这样可以吗？".
+ * A quote shorter than this (folded) is found only as a whole prompt, or a whole line of one:
+ * "ok" must not match "token", nor "可以" the question "这样可以吗？", but "Q6 加上。" on a
+ * line of its own under other text counts.
  */
 export const MIN_QUOTE = 6
-/** A whole-prompt quote ("同意", "yes") counts only from this many recent prompts. */
+/** A short quote ("同意", "yes") counts only from this many recent prompts. */
 export const SHORT_QUOTE_RECENT = 10
 
 /** The prompt the quote comes from, or undefined. */
@@ -23,7 +24,8 @@ export const findQuote = (quote: string, prompts: readonly string[]): string | u
   if (!q) return undefined
   if (q.length < MIN_QUOTE) {
     for (let i = prompts.length - 1; i >= Math.max(0, prompts.length - SHORT_QUOTE_RECENT); i -= 1) {
-      if (fold(prompts[i]!) === q) return prompts[i]
+      const prompt = prompts[i]!
+      if (fold(prompt) === q || prompt.split(/\r?\n/).some(line => fold(line) === q)) return prompt
     }
     return undefined
   }

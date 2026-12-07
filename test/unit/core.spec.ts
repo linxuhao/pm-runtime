@@ -159,6 +159,17 @@ test('a short quote counts only as a whole recent prompt, never inside a word or
   assert.ok(findQuote('later prompt number 0', old))
 })
 
+test('a short quote also counts as a whole line of a recent prompt, never as part of a line', () => {
+  // Seen live: the human answered two questions in one message, one per line.
+  const prompts = ['goal 是一个autonomous 阶段， pm是一个long running session， 一个pm应该能包括多个goal。\nQ6 加上。']
+  assert.ok(findQuote('Q6 加上。', prompts))
+  assert.equal(findQuote('加上', prompts), undefined)
+  assert.equal(findQuote('可以', ['第一行\n这样可以吗？']), undefined)
+  assert.ok(findQuote('同意', ['看了一下\r\n同意\n下一步做 Codex']))
+  const old = ['ok\nship it', ...Array.from({ length: 12 }, (_, i) => `later prompt number ${i}`)]
+  assert.equal(findQuote('ok', old), undefined)
+})
+
 test('a long paste keeps its head and tail, so a decision at either end can be quoted', async () => {
   const store = new Store(memBackend())
   const long = `Decision up front: use SQLite. ${'filler '.repeat(4000)} And at the end: ship on Friday.`

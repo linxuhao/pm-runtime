@@ -118,9 +118,9 @@ export const SPECS: Spec[] = [
     description:
       'End this session\'s plan, or propose ending it once the plan\'s goal is met. A /goal reaching its objective ' +
       'is not that: complete the goal as the host asks and go on with the plan; when it also meets the plan\'s goal, ' +
-      'propose first and then complete the goal, in the same step. Without quote, a proposal: write it to the human in this ' +
+      'make both calls in one reply, this one first, then the goal\'s completion. Without quote, a proposal: write it to the human in this ' +
       'same reply, before the call (what was done, what is left open, what you suggest). The call records it as an ' +
-      'open question and ENDS YOUR TURN, so you wait for the human instead of going on, under a /goal too. With ' +
+      'open question and ENDS YOUR TURN once this reply\'s calls have run, so you wait for the human instead of going on, under a /goal too. With ' +
       'quote, the human\'s words, verbatim, agreeing to end it after your proposal, or asking to end it in their latest ' +
       'message when no proposal stands: the plan ends and the [pm] lines stop; pm_init starts ' +
       'a new plan when the human sets a new goal.',
@@ -251,8 +251,8 @@ export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): P
       }
       reply = `${input.node} is done.${popped}`
       if (last) {
-        reply += ' No node is open now: if the plan\'s goal is met, propose ending (pm_end) in this reply; if a /goal is ' +
-          'met with it, complete the goal in the same step, after the pm_end call.'
+        reply += ' No node is open now: if the plan\'s goal is met, propose ending (pm_end) in your next reply; if a /goal is ' +
+          'met with it, complete the goal in that same reply, after the pm_end call: both run before your turn ends.'
       }
       log = { kind: 'done', text: `${input.node}: ${input.evidence}`, node: input.node }
       break

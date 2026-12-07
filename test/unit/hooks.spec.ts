@@ -76,8 +76,8 @@ Ending:
   ends your turn, so you wait for their answer instead of going on (a /goal loop included).
 - A /goal is one stretch of autonomous work inside the plan, and a plan can span several. When
   its objective is met, complete it the way the host asks: that does not end the plan, and is no
-  reason to propose ending it. When it also meets the plan's goal, in that same step call pm_end
-  to propose ending first, then complete the goal.
+  reason to propose ending it. When it also meets the plan's goal, make both calls in one reply:
+  pm_end to propose ending, then the goal's completion. Both run before your turn ends.
 - The plan ends only on the human's word: pm_end with their words as quote, or their /pm end.
   When they ask to end it and no proposal stands, end it in that reply with their words as quote.`
 
@@ -131,13 +131,14 @@ test('the method sends one worker per node, and a host goal finishing does not e
 
 test('the method and pm_end agree: the last goal proposes ending before it completes; a human asking to end needs no proposal', () => {
   for (const text of [methodText(CLAUDE_TERMS), methodText({ ...OTHER_TERMS, goal: 'A loop' })].map(t => t.replace(/\s+/g, ' '))) {
-    assert.match(text, /When it also meets the plan's goal, in that same step call pm_end to propose ending first, then complete the goal\./)
+    assert.match(text, /When it also meets the plan's goal, make both calls in one reply: pm_end to propose ending, then the goal's completion\. Both run before your turn ends\./)
     assert.match(text, /When they ask to end it and no proposal stands, end it in that reply with their words as quote\./)
   }
   // A host without a goal loop still gets the second rule.
   assert.match(methodText(OTHER_TERMS).replace(/\s+/g, ' '), /When they ask to end it and no proposal stands, end it in that reply/)
   const end = SPECS.find(s => s.name === 'pm_end')!.description
-  assert.match(end, /when it also meets the plan's goal, propose first and then complete the goal, in the same step/)
+  assert.match(end, /when it also meets the plan's goal, make both calls in one reply, this one first, then the goal's completion/)
+  assert.match(end, /ENDS YOUR TURN once this reply's calls have run/)
   assert.match(end, /asking to end it in their latest message when no proposal stands/)
 })
 
@@ -446,8 +447,8 @@ test('pm_done pops the node when it is on top of the focus stack, and says where
   assert.deepEqual((await store.load()).focus.map(f => f.node), ['n1'])
   // The last open node: the reply says the ending rule, where it applies.
   assert.equal(await runTool('pm_done', { node: 'n1', evidence: 'tests pass' }, ctx), 'n1 is done. Popped it; the focus stack is empty: ' +
-    'ask the human what is next. No node is open now: if the plan\'s goal is met, propose ending (pm_end) in this reply; if a /goal ' +
-    'is met with it, complete the goal in the same step, after the pm_end call.')
+    'ask the human what is next. No node is open now: if the plan\'s goal is met, propose ending (pm_end) in your next reply; if a /goal ' +
+    'is met with it, complete the goal in that same reply, after the pm_end call: both run before your turn ends.')
   assert.deepEqual((await store.load()).focus, [])
   // A node below the top stays where it is.
   await runTool('pm_plan', { ops: [{ op: 'add', title: 'bench' }, { op: 'add', title: 'tune' }] }, ctx)

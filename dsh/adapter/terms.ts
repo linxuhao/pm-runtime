@@ -14,7 +14,7 @@ export const DSH_TERMS: HostTerms = {
   nameNode: 'Name the node that way even when it is the current focus: only a prompt that names its node gets the block.',
   isolation: 'each get their own checkout (a git worktree, given as the subagent\'s cwd)',
   review: 'a subagent whose prompt has a line "review: <id>"',
-  goalLoop: ' (an active goal is paused; the human resumes it with /goal resume)',
+  goalLoop: ' (an active goal is paused as the turn ends; the human resumes it with /goal resume)',
   goal: 'A goal (/goal)',
   endCommand: 'their /pm end',
   assistant: 'the agent',

@@ -2,16 +2,19 @@
 // and moves between releases; the rules live in src/.
 import { atom, read, update, type Register } from 'claude-code'
 
-import { addDecision, endPlan, PmError, type Project } from '../src/model'
-import { focusPath, renderBrief, renderLines, renderPmContext } from '../src/render'
+import { afterCompaction, countTurn, dispatchNode, recordDispatch, recordReport, runCommand, turnNudges, workerCompactionContext } from '../src/hooks'
+import { PmError, type Project } from '../src/model'
+import { renderBrief, renderLines, renderPmContext } from '../src/render'
 import { formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/time'
-import { METHOD, TIME_RULE } from '../src/method'
+import { CLAUDE_TERMS, methodText, TIME_RULE } from '../src/method'
 import { Store, type Key } from '../src/store'
 import { INIT_SPEC, runTool, SPECS, type ToolName } from '../src/tools'
 
 const specOf = (name: ToolName) => SPECS.find(spec => spec.name === name)!
 import { PANE_ID, toView, type View } from '../src/view'
 
+/** The method in Claude Code's words: the same text on every request, so the prompt cache holds. */
+const METHOD = methodText(CLAUDE_TERMS)
 const WORKER = 'pm-runtime:worker'
 const REVIEWER = 'pm-runtime:reviewer'
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit'])
@@ -228,39 +231,6 @@ function toolInput(call: object): Record<string, unknown> {
   return input
 }
 
-/** Logs a worker's or reviewer's report and moves a completed worker's own node to review. */
-async function recordReport($: any, s: Store, report: { agentId: string; subagentType: string; status: string; text: string }) {
-  const rt = await s.runtime()
-  // Only the agent's own dispatch says which node it served; a guess would move the wrong node.
-  const node = rt.dispatches[report.agentId]
-  const first = (report.text || `(${report.status}, no report)`).replace(/\s+/g, ' ').slice(0, 400)
-  await s.log({ at: now(), kind: report.subagentType === WORKER ? 'report' : 'review', text: `${report.agentId} ${report.status}: ${first}${node ? '' : ' (node unknown)'}`, node })
-  if (node) {
-    const { [report.agentId]: _done, ...rest } = rt.dispatches
-    await s.saveRuntime({ ...(await s.runtime()), dispatches: rest })
-  }
-  if (report.status !== 'completed') S.nudges.push(`the ${report.subagentType === WORKER ? 'worker' : 'reviewer'} ${report.agentId}${node ? ` on ${node}` : ''} ${report.status}: read what it wrote and decide with the human`)
-  if (report.subagentType === WORKER && node && report.status === 'completed') {
-    const project = await s.load()
-    const n = project.plan.nodes.find(x => x.id === node)
-    if (n && (n.state === 'doing' || n.state === 'todo')) {
-      await runTool('pm_plan', { ops: [{ op: 'update', id: node, state: 'review' }] }, { store: s, now: now(), onChange: p => publish($, p) })
-    }
-  }
-}
-
-/** The compaction brief: the books, the last few log lines, and the human's last words. */
-async function compactionBrief(s: Store, project: Project): Promise<string> {
-  const rt = await s.runtime()
-  const parts = [renderBrief(project, rt.dispatches)]
-  const recent = await s.readLog(5)
-  if (recent.length) parts.push('Last log lines:', ...recent.map(l => `- ${l.at.slice(0, 16)} ${l.kind}${l.node ? ` ${l.node}` : ''}: ${l.text}`))
-  const last = (await s.promptRecords()).at(-1)
-  if (last) parts.push(`The human's last prompt (${last.at.slice(0, 16)}): ${last.text.length > 1500 ? `${last.text.slice(0, 1499)}…` : last.text}`)
-  parts.push('[pm] The conversation was compacted. The brief above is current; the method still applies.')
-  return parts.join('\n')
-}
-
 export const register: Register = (on, options) => {
   const opts = (options ?? {}) as Record<string, unknown>
   const nudgeCalls = Number(opts.dispatch_nudge_calls ?? 8) || 8
@@ -358,23 +328,15 @@ export const register: Register = (on, options) => {
     if (!(await s.exists().catch(() => false))) return ran
     // A worker that compacts gets its node's facts back; it was told them only once.
     if (e.agentId) {
-      const node = (await s.runtime()).dispatches[e.agentId]
-      if (!node) return ran
-      const project = await s.load()
-      const text = `${renderPmContext(project, project.plan.nodes.some(n => n.id === node) ? node : undefined)}\n[pm] Your context was compacted; the facts above still bind your work.`
+      const text = await workerCompactionContext(s, e.agentId)
+      if (!text) return ran
       count('session.compact:worker')
       return { ...ran, messages: [...ran.messages, { role: 'user' as const, text, toolUses: [] }] }
     }
     // Main conversation: whatever goes wrong here, the next prompt carries the brief instead.
     S.briefNext = true
     try {
-      const text = await serial(async () => {
-        const rt = await s.runtime()
-        await s.saveRuntime({ ...rt, compactions: rt.compactions + 1 })
-        const brief = await compactionBrief(s, await s.load())
-        await s.saveRuntime({ ...(await s.runtime()), compaction_briefs: rt.compaction_briefs + 1 })
-        return brief
-      })
+      const text = await serial(() => afterCompaction(s))
       S.briefNext = false
       await $.state.set(BRIEFED, true)
       count('session.compact')
@@ -429,18 +391,12 @@ export const register: Register = (on, options) => {
     const project = await load($).catch(() => undefined)
     if (!project) return next(e)
     count('dispatch')
-    const named = /\bnode:\s*(n\d+)\b/i.exec(e.prompt)?.[1]
-    const node = named && project.plan.nodes.some(n => n.id === named) ? named : project.focus.at(-1)?.node
+    const node = dispatchNode(project, e.prompt)
     const ran = await next({ ...e, prompt: `${e.prompt}\n\n${renderPmContext(project, node)}` })
     if (ran.deny) return ran
     const s = await ensure($)
-    await serial(async () => {
-      if (ran.agentId && node) {
-        const rt = await s.runtime()
-        await s.saveRuntime({ ...rt, dispatches: { ...rt.dispatches, [ran.agentId]: node } })
-      }
-      await s.log({ at: now(), kind: e.subagentType === WORKER ? 'dispatch' : 'review-dispatch', text: `${ran.agentId ?? '?'} ${e.description}`, node })
-    })
+    const kind = e.subagentType === WORKER ? 'worker' : 'reviewer'
+    await serial(() => recordDispatch(s, { agentId: ran.agentId, node, kind, description: e.description }, now()))
     return ran
   }).catch(($, e, next) => next(e))
 
@@ -450,7 +406,9 @@ export const register: Register = (on, options) => {
     count('agent.report')
     const s = await ensure($)
     if (!(await s.exists())) return ran
-    await serial(() => recordReport($, s, e))
+    const kind = e.subagentType === WORKER ? 'worker' : 'reviewer'
+    const nudge = await serial(() => recordReport(s, { agentId: e.agentId, kind, status: e.status, text: e.text }, { now: now(), onChange: project => publish($, project) }))
+    if (nudge) nudges.push(nudge)
     return ran
   })
 
@@ -467,18 +425,8 @@ export const register: Register = (on, options) => {
     const s = await ensure($)
     if (!(await s.exists())) return ran
     count('turn.complete')
-    await serial(async () => {
-      const rt = await s.runtime()
-      await s.saveRuntime({ ...rt, turns: rt.turns + 1, ...(turn.logged ? { last_log_turn: rt.turns + 1 } : {}) })
-    })
-    if (turn.edits > 0 && !turn.logged) nudges.push('your last turn changed files without a pm_log: record what it served.')
-    if (turn.work >= nudgeCalls && !turn.dispatched) {
-      const project = await s.load().catch(() => undefined)
-      nudges.push(
-        `your last turn made ${turn.work} edits and commands in the main session${project ? ` on ${focusPath(project)}` : ''}: ` +
-          'work of that size goes to a pm-runtime:worker, so your context keeps the plan.',
-      )
-    }
+    await serial(() => countTurn(s, turn.logged))
+    nudges.push(...(await turnNudges(s, turn, nudgeCalls, CLAUDE_TERMS)))
     return ran
   })
 
@@ -500,8 +448,7 @@ export const register: Register = (on, options) => {
 async function pmCommand($: any, args: string): Promise<{ text: string; context?: string[] }> {
     const s = await ensure($)
     const fired = S.fired
-    const [verb = 'status', ...rest] = args.trim().split(/\s+/).filter(Boolean)
-    const arg = args.trim().slice(verb.length).trim()
+    const [verb = 'status'] = args.trim().split(/\s+/).filter(Boolean)
     if (verb === 'doctor') {
       const version = await $.session.version().catch(() => undefined)
       const lines = [
@@ -527,46 +474,9 @@ async function pmCommand($: any, args: string): Promise<{ text: string; context?
       ]
       return { text: lines.join('\n') }
     }
-    if (!(await s.exists())) return { text: 'No plan in this session yet. Ask Claude to start one (pm_init) once there is a goal.' }
-    if (verb === 'open') {
+    if (verb === 'open' && (await s.exists())) {
       await $.ui.open({ id: PANE_ID, title: 'pm-runtime' })
       return { text: 'Opened the pm pane.' }
     }
-    if (verb === 'decide' && arg) {
-      const project = await s.load()
-      const d = addDecision(project, { text: arg }, now())
-      await s.save(project, { ...project, decisions: [...project.decisions, d] })
-      await s.log({ at: now(), kind: 'decision', text: `${d.id}: ${arg}` })
-      await publish($, await s.load())
-      return { text: `Recorded ${d.id}: ${arg}`, context: [`The human recorded decision ${d.id} themselves: ${arg}`] }
-    }
-    if (verb === 'end') {
-      const project = await s.load()
-      const summary = arg || 'ended by the human with /pm end'
-      await s.save(project, endPlan(project, summary, now()))
-      await s.log({ at: now(), kind: 'end', text: `${summary} (/pm end)` })
-      await publish($, undefined)
-      return {
-        text: 'Ended this session\'s plan. The [pm] lines stop; a new goal starts a new one.',
-        context: [`The human ended the plan with /pm end${arg ? `: ${arg}` : ''}. Start a new plan (pm_init) only when they set a new goal.`],
-      }
-    }
-    if (verb === 'answer' && rest.length >= 2) {
-      const id = rest[0]!
-      const answer = arg.slice(id.length).trim()
-      const project = await s.load()
-      const q = project.questions.find(x => x.id === id)
-      if (!q || q.status !== 'open') return { text: `${id} is not an open question.` }
-      if (q.end) {
-        // Ending takes the human's words: keep them as a prompt, so the PM can quote them.
-        await s.rememberPrompt(answer, now())
-        return { text: `Passed your answer on. /pm end ends the plan directly.`, context: [`The human answered the ending proposal ${id}: ${answer}. If they agree, pm_end with their words as quote; if not, pm_answer ${id} withdraw and go on.`] }
-      }
-      const questions = project.questions.map(x => (x.id === id ? { ...x, status: 'answered' as const, answer, answered_at: now() } : x))
-      await s.save(project, { ...project, questions })
-      await s.log({ at: now(), kind: 'answer', text: `${id}: ${answer}` })
-      await publish($, await s.load())
-      return { text: `Answered ${id}.`, context: [`The human answered ${id} (${q.text}): ${answer}`] }
-    }
-    return { text: renderBrief(await s.load(), (await s.runtime()).dispatches) }
+    return runCommand(s, args, { now: now(), terms: CLAUDE_TERMS, onChange: project => publish($, project) })
 }

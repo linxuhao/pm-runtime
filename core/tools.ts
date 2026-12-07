@@ -16,7 +16,10 @@ export type ToolName =
 
 type Spec = { name: ToolName; description: string; inputSchema: Record<string, unknown> }
 
+// Schemas keep to the JSON Schema subset every host validates (DSH's is the narrowest: one
+// scalar type per node, enum only with a type, no minItems). What they cannot say, runTool checks.
 const str = { type: 'string' }
+const choice = (...values: string[]) => ({ type: 'string', enum: values })
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
   type: 'object', properties, required, additionalProperties: false,
 })
@@ -41,13 +44,12 @@ export const SPECS: Spec[] = [
     inputSchema: obj({
       ops: {
         type: 'array',
-        minItems: 1,
         items: {
           type: 'object',
           properties: {
-            op: { enum: ['add', 'update', 'drop', 'goal'] },
-            id: str, title: str, parent: { type: ['string', 'null'] }, intent: str, done_when: str,
-            state: { enum: ['todo', 'doing', 'review', 'blocked'] }, why: str, goal: str,
+            op: choice('add', 'update', 'drop', 'goal'),
+            id: str, title: str, parent: { oneOf: [str, { type: 'null' }] }, intent: str, done_when: str,
+            state: choice('todo', 'doing', 'review', 'blocked'), why: str, goal: str,
           },
           required: ['op'],
         },
@@ -61,7 +63,7 @@ export const SPECS: Spec[] = [
       'Move the focus stack. push {node}: work on a plan node. detour {title, why}: a side task found on the way ' +
       '(a bug, a missing prerequisite); it becomes a node under the current focus. pop: the top is finished or ' +
       'paused, return to the one below. switch {node}: the human changed direction; clears the stack.',
-    inputSchema: obj({ op: { enum: ['push', 'detour', 'pop', 'switch'] }, node: str, title: str, why: str, intent: str }, ['op']),
+    inputSchema: obj({ op: choice('push', 'detour', 'pop', 'switch'), node: str, title: str, why: str, intent: str }, ['op']),
   },
   {
     name: 'pm_decide',
@@ -89,7 +91,7 @@ export const SPECS: Spec[] = [
       'Add a line to the session\'s notes (op add, the default), or remove the one line containing text (op remove). ' +
       'permanent: design facts that stay true. temporary: what is in flight. Your own findings and conclusions go ' +
       'here, not in pm_decide. Remove lines that no longer hold.',
-    inputSchema: obj({ op: { enum: ['add', 'remove'] }, section: { enum: ['permanent', 'temporary'] }, text: str }, ['section', 'text']),
+    inputSchema: obj({ op: choice('add', 'remove'), section: choice('permanent', 'temporary'), text: str }, ['section', 'text']),
   },
   {
     name: 'pm_log',

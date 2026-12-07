@@ -8,7 +8,9 @@ import { findQuote } from '../../core/quote'
 import { PM_MAX_LINES, renderBrief, renderLines, renderPmContext } from '../../core/render'
 import { PROMPT_HEAD, PROMPT_TAIL, Store, VALUE_MAX, type Backend, type Key } from '../../core/store'
 import { runTool, SPECS, INIT_SPEC } from '../../core/tools'
-import { METHOD } from '../../core/method'
+import { CLAUDE_TERMS, methodText } from '../../core/method'
+
+const METHOD = methodText(CLAUDE_TERMS)
 
 const NOW = '2026-12-06T02:00:00Z'
 

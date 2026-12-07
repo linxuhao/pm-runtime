@@ -1,7 +1,36 @@
 // The method: sent as a system-prompt section once a session has a plan, and in pm_init's
-// reply when the plan starts mid-thread. Static text, so the prompt cache holds.
+// reply when the plan starts mid-thread. Static text per host, so the prompt cache holds.
 
-export const METHOD = `# Working as the project's PM (pm-runtime)
+/** The words a host uses for what the method asks of the PM: how to dispatch, isolate, review, end. */
+export type HostTerms = {
+  /** The worker's agent as a nudge names it: "work of that size goes to a <worker>". */
+  worker: string
+  /** "...goes to a subagent: <dispatch>. Keep your own context..." */
+  dispatch: string
+  /** "Workers that write files at the same time <isolation>, or run one after another." */
+  isolation: string
+  /** "Check it (yourself, or with <review> for anything non-trivial) before pm_done." */
+  review: string
+  /** "...instead of going on<goalLoop>." The host's autonomous loop, if it has one. */
+  goalLoop: string
+  /** "pm_end with their words as quote, or <endCommand>." */
+  endCommand: string
+  /** The model as the human knows it: "Ask <assistant> to start one (pm_init)". */
+  assistant: string
+}
+
+/** Claude Code's words. Line breaks are part of them: the rendered METHOD must not change. */
+export const CLAUDE_TERMS: HostTerms = {
+  worker: 'pm-runtime:worker',
+  dispatch: 'the Agent tool with subagent_type\n  "pm-runtime:worker"',
+  isolation: 'each get their own worktree (isolation:\n  "worktree")',
+  review: 'a\n  "pm-runtime:reviewer" agent',
+  goalLoop: ' (a /goal loop included)',
+  endCommand: 'their /pm end',
+  assistant: 'Claude',
+}
+
+export const methodText = (t: HostTerms): string => `# Working as the project's PM (pm-runtime)
 
 This session keeps a plan, and you keep its books with the pm_* tools. The human
 leads: they set direction and make decisions. You keep the plan, the focus and their decisions
@@ -31,17 +60,14 @@ Decisions:
 
 Dispatch:
 - Content work with a clear intent and more than a few tool calls (implementing, investigating,
-  running and fixing tests) goes to a subagent: the Agent tool with subagent_type
-  "pm-runtime:worker". Keep your own context for the plan, the human and review.
+  running and fixing tests) goes to a subagent: ${t.dispatch}. Keep your own context for the plan, the human and review.
 - Write the worker's prompt yourself, for the situation: the intent, what you know, a suggested
   approach, what to watch for. Name the node as "node: <id>" if it is not the current focus. The
   runtime appends a <pm-context> block with the node, the decisions in force and the open
   questions, so you need not copy those.
-- Workers that write files at the same time each get their own worktree (isolation:
-  "worktree"), or run one after another.
+- Workers that write files at the same time ${t.isolation}, or run one after another.
 - Exploration done turn by turn with the human, and one-line changes, stay with you.
-- A worker's report moves its node to review. Check it (yourself, or with a
-  "pm-runtime:reviewer" agent for anything non-trivial) before pm_done. Plan changes a worker
+- A worker's report moves its node to review. Check it (yourself, or with ${t.review} for anything non-trivial) before pm_done. Plan changes a worker
   proposes go to the human; never apply them on your own.
 
 Books:
@@ -53,8 +79,8 @@ Books:
 Ending:
 - When the goal looks met, or the human seems done with it, propose ending: tell them what was
   done and what is left, then call pm_end with a summary in the same reply. The call ends your
-  turn, so you wait for their answer instead of going on (a /goal loop included).
-- The plan ends only on the human's word: pm_end with their words as quote, or their /pm end.`
+  turn, so you wait for their answer instead of going on${t.goalLoop}.
+- The plan ends only on the human's word: pm_end with their words as quote, or ${t.endCommand}.`
 
 /**
  * The rule that goes with the [time] lines: a section of its own, sent whether or not the

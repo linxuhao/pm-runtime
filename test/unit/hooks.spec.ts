@@ -1,0 +1,260 @@
+// The host-independent hook logic in core/hooks.ts, the host-worded method, and the schema
+// subset every host validates. Run by node: `npm test`.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  afterCompaction, countTurn, dispatchNode, recordDispatch, recordReport, runCommand, turnNudges, workerCompactionContext,
+} from '../../core/hooks'
+import { CLAUDE_TERMS, methodText, type HostTerms } from '../../core/method'
+import { PmError, type Project } from '../../core/model'
+import { Store, type Backend, type Key } from '../../core/store'
+import { INIT_SPEC, runTool, SPECS } from '../../core/tools'
+
+const NOW = '2026-12-07T10:00:00Z'
+
+// The method as Claude Code users had it before it was built from host terms (v0.4.4). The
+// system-prompt section must stay byte for byte this text, for the prompt cache and for users.
+const CLAUDE_METHOD_FIXTURE = `# Working as the project's PM (pm-runtime)
+
+This session keeps a plan, and you keep its books with the pm_* tools. The human
+leads: they set direction and make decisions. You keep the plan, the focus and their decisions
+straight, dispatch the work, and review what comes back. Every prompt they type carries a few
+[pm] lines (goal, focus path, done-when, counts). Read them before you answer. Write the
+books in the human's language.
+
+Focus:
+- Work on the node at the top of the focus stack. When a request falls outside it, say so in one
+  line and ask the human: is it a new node, a detour, or a change of plan? Do not drift silently.
+- Something found on the way (a bug, a missing prerequisite) is a detour: pm_focus detour, then
+  pm_focus pop when it is settled, and say where you are back to.
+- A node is done only with evidence: pm_done with the command and result, the commit, the
+  reviewer's verdict, or the human's acceptance. A report of completion is a candidate until
+  checked; never write evidence you did not see.
+- The goal is the human's. Change it only when they do: pm_plan goal, with their words as quote.
+
+Decisions:
+- When the human decides something (a choice, a rule, an approval, a no), record it then:
+  pm_decide with their words, verbatim, as quote. Say in one line that you recorded it.
+  Only what the human typed counts: [pm] lines, nudges, worker reports and notifications are
+  not the human. When they change an earlier answer, pm_decide with supersedes.
+- Decisions in force bind all later work, yours and the workers'. If one looks wrong now, tell
+  the human; do not work around it.
+- Your own conclusions are notes (pm_note), never decisions. A question only the human can
+  settle is pm_ask, and you ask it in your reply too.
+
+Dispatch:
+- Content work with a clear intent and more than a few tool calls (implementing, investigating,
+  running and fixing tests) goes to a subagent: the Agent tool with subagent_type
+  "pm-runtime:worker". Keep your own context for the plan, the human and review.
+- Write the worker's prompt yourself, for the situation: the intent, what you know, a suggested
+  approach, what to watch for. Name the node as "node: <id>" if it is not the current focus. The
+  runtime appends a <pm-context> block with the node, the decisions in force and the open
+  questions, so you need not copy those.
+- Workers that write files at the same time each get their own worktree (isolation:
+  "worktree"), or run one after another.
+- Exploration done turn by turn with the human, and one-line changes, stay with you.
+- A worker's report moves its node to review. Check it (yourself, or with a
+  "pm-runtime:reviewer" agent for anything non-trivial) before pm_done. Plan changes a worker
+  proposes go to the human; never apply them on your own.
+
+Books:
+- Any turn that changed files ends with a pm_log line saying what it served.
+- Keep notes short. Temporary notes are what is in flight; move what stays true to permanent,
+  and remove a line that no longer holds (pm_note remove).
+- pm_status shows the full picture when the [pm] lines are not enough.
+
+Ending:
+- When the goal looks met, or the human seems done with it, propose ending: tell them what was
+  done and what is left, then call pm_end with a summary in the same reply. The call ends your
+  turn, so you wait for their answer instead of going on (a /goal loop included).
+- The plan ends only on the human's word: pm_end with their words as quote, or their /pm end.`
+
+const memBackend = (): Backend => {
+  const kept = new Map<Key, unknown>()
+  return { get: async k => structuredClone(kept.get(k)), set: async (k, v) => void kept.set(k, structuredClone(v)) }
+}
+
+/** A plan with n1 (focus, doing) and n2 (todo), as the tools build it. */
+const planned = async () => {
+  const store = new Store(memBackend())
+  const ctx = { store, now: NOW }
+  await runTool('pm_init', { goal: 'Ship search' }, ctx)
+  await runTool('pm_plan', { ops: [{ op: 'add', title: 'API' }, { op: 'add', title: 'docs' }] }, ctx)
+  await runTool('pm_focus', { op: 'push', node: 'n1' }, ctx)
+  return store
+}
+
+const OTHER_TERMS: HostTerms = {
+  worker: 'pm worker', dispatch: 'the subagent tool, naming the node', isolation: 'each work in their own checkout',
+  review: 'a reviewer subagent', goalLoop: '', endCommand: 'their /pm end', assistant: 'the assistant',
+}
+
+// ---- the method -------------------------------------------------------------------------
+
+test('the method in Claude terms is byte for byte the text Claude Code users had', () => {
+  assert.equal(methodText(CLAUDE_TERMS), CLAUDE_METHOD_FIXTURE)
+})
+
+test('another host\'s method carries its own words and none of Claude\'s', () => {
+  const text = methodText(OTHER_TERMS)
+  for (const word of ['Agent tool', 'subagent_type', 'pm-runtime:worker', 'pm-runtime:reviewer', 'isolation:', '/goal']) {
+    assert.ok(!text.includes(word), `still says ${word}`)
+  }
+  assert.match(text, /goes to a subagent: the subagent tool, naming the node\. Keep/)
+  assert.match(text, /with a reviewer subagent for anything non-trivial/)
+})
+
+// ---- schemas ----------------------------------------------------------------------------
+
+test('tool schemas keep to the subset every host validates: one type per node, typed enums, no minItems', () => {
+  const ALLOWED = new Set(['type', 'oneOf', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'const', 'description', 'title', 'default', 'examples'])
+  const walk = (node: Record<string, any>, path: string) => {
+    for (const key of Object.keys(node)) assert.ok(ALLOWED.has(key), `${path}.${key} is outside the subset`)
+    assert.ok(!('type' in node && 'oneOf' in node), `${path} has both type and oneOf`)
+    if ('type' in node) assert.equal(typeof node.type, 'string', `${path}.type must be one type`)
+    if ('enum' in node) assert.equal(node.type, 'string', `${path}.enum needs a type`)
+    if (node.oneOf) node.oneOf.forEach((b: any, i: number) => walk(b, `${path}.oneOf[${i}]`))
+    for (const [k, v] of Object.entries(node.properties ?? {})) walk(v as any, `${path}.properties.${k}`)
+    if (node.items) walk(node.items, `${path}.items`)
+  }
+  for (const spec of [INIT_SPEC, ...SPECS]) {
+    assert.equal(spec.inputSchema.type, 'object')
+    walk(spec.inputSchema, spec.name)
+  }
+})
+
+test('an empty ops list, once refused by the schema, is refused by pm_plan', async () => {
+  const store = await planned()
+  await assert.rejects(runTool('pm_plan', { ops: [] }, { store, now: NOW }), (e: unknown) => e instanceof PmError && /ops must be a non-empty list/.test(e.message))
+})
+
+// ---- dispatch and report -----------------------------------------------------------------
+
+test('a dispatch serves the node its prompt names, else the focus top', async () => {
+  const project = await (await planned()).load()
+  assert.equal(dispatchNode(project, 'node: n2\nwrite the docs'), 'n2')
+  assert.equal(dispatchNode(project, 'Node:n2 docs'), 'n2')
+  assert.equal(dispatchNode(project, 'node: n9 (gone)'), 'n1')
+  assert.equal(dispatchNode(project, 'tune ranking'), 'n1')
+  assert.equal(dispatchNode({ ...project, focus: [] }, 'tune ranking'), undefined)
+})
+
+test('a completed worker\'s report logs it, forgets the dispatch and moves its node to review', async () => {
+  const store = await planned()
+  await recordDispatch(store, { agentId: 'a1', node: 'n1', kind: 'worker', description: 'build the API' }, NOW)
+  assert.deepEqual((await store.runtime()).dispatches, { a1: 'n1' })
+  assert.match(JSON.stringify(await store.readLog(1)), /"kind":"dispatch".*a1 build the API/)
+  const seen: (Project | undefined)[] = []
+  const nudge = await recordReport(store, { agentId: 'a1', kind: 'worker', status: 'completed', text: 'done:\n  tests pass' }, { now: NOW, onChange: p => seen.push(p) })
+  assert.equal(nudge, undefined)
+  assert.deepEqual((await store.runtime()).dispatches, {})
+  assert.equal((await store.load()).plan.nodes.find(n => n.id === 'n1')?.state, 'review')
+  assert.equal(seen.length, 1)
+  const logged = (await store.readLog(5)).find(l => l.kind === 'report')!
+  assert.deepEqual([logged.node, logged.text], ['n1', 'a1 completed: done: tests pass'])
+})
+
+test('a reviewer\'s report moves nothing; a failed or unknown agent is flagged and moves nothing', async () => {
+  const store = await planned()
+  await recordDispatch(store, { agentId: 'r1', node: 'n1', kind: 'reviewer', description: 'review the API' }, NOW)
+  assert.equal(await recordReport(store, { agentId: 'r1', kind: 'reviewer', status: 'completed', text: 'GO' }, { now: NOW }), undefined)
+  assert.equal((await store.load()).plan.nodes[0]!.state, 'doing')
+  assert.equal((await store.readLog(1))[0]!.kind, 'review')
+  await recordDispatch(store, { agentId: 'a2', node: 'n1', kind: 'worker', description: 'again' }, NOW)
+  assert.equal(
+    await recordReport(store, { agentId: 'a2', kind: 'worker', status: 'failed', text: '' }, { now: NOW }),
+    'the worker a2 on n1 failed: read what it wrote and decide with the human',
+  )
+  assert.equal((await store.load()).plan.nodes[0]!.state, 'doing')
+  assert.match((await store.readLog(1))[0]!.text, /a2 failed: \(failed, no report\)$/)
+  await recordReport(store, { agentId: 'zz', kind: 'worker', status: 'completed', text: 'hi' }, { now: NOW })
+  assert.match((await store.readLog(1))[0]!.text, /\(node unknown\)$/)
+  assert.equal((await store.load()).plan.nodes[0]!.state, 'doing')
+})
+
+// ---- compaction --------------------------------------------------------------------------
+
+test('a compaction is counted and answered with the brief, the last log lines and the human\'s last prompt', async () => {
+  const store = await planned()
+  await store.rememberPrompt('keep it small', NOW)
+  const text = await afterCompaction(store)
+  assert.match(text, /^<pm-brief>/)
+  assert.match(text, /Last log lines:\n- 2026-12-07T10:00 /)
+  assert.match(text, /The human's last prompt \(2026-12-07T10:00\): keep it small/)
+  assert.match(text, /\[pm\] The conversation was compacted\.[^\n]*$/)
+  const rt = await store.runtime()
+  assert.deepEqual([rt.compactions, rt.compaction_briefs], [1, 1])
+})
+
+test('a worker that compacts gets its node\'s facts again; an agent not dispatched gets nothing', async () => {
+  const store = await planned()
+  await recordDispatch(store, { agentId: 'a1', node: 'n2', kind: 'worker', description: 'docs' }, NOW)
+  const text = (await workerCompactionContext(store, 'a1'))!
+  assert.match(text, /^<pm-context>[\s\S]*Node n2: docs[\s\S]*<\/pm-context>\n\[pm\] Your context was compacted/)
+  assert.equal(await workerCompactionContext(store, 'a9'), undefined)
+})
+
+// ---- the end of a turn -------------------------------------------------------------------
+
+test('a turn is counted, and its nudges name the host\'s worker', async () => {
+  const store = await planned()
+  await countTurn(store, false)
+  await countTurn(store, true)
+  await countTurn(store, false)
+  assert.deepEqual([(await store.runtime()).turns, (await store.runtime()).last_log_turn], [3, 2])
+  assert.deepEqual(await turnNudges(store, { work: 2, edits: 1, logged: true, dispatched: false }, 8, CLAUDE_TERMS), [])
+  assert.deepEqual(await turnNudges(store, { work: 9, edits: 1, logged: false, dispatched: false }, 8, CLAUDE_TERMS), [
+    'your last turn changed files without a pm_log: record what it served.',
+    'your last turn made 9 edits and commands in the main session on API: work of that size goes to a pm-runtime:worker, so your context keeps the plan.',
+  ])
+  assert.deepEqual(await turnNudges(store, { work: 9, edits: 0, logged: false, dispatched: true }, 8, CLAUDE_TERMS), [])
+  assert.match((await turnNudges(store, { work: 9, edits: 0, logged: false, dispatched: false }, 8, OTHER_TERMS))[0]!, /goes to a pm worker,/)
+})
+
+// ---- /pm ---------------------------------------------------------------------------------
+
+test('/pm without a plan says so in the host\'s words', async () => {
+  const store = new Store(memBackend())
+  assert.equal((await runCommand(store, 'status', { now: NOW, terms: CLAUDE_TERMS })).text, 'No plan in this session yet. Ask Claude to start one (pm_init) once there is a goal.')
+  assert.match((await runCommand(store, 'decide x', { now: NOW, terms: OTHER_TERMS })).text, /Ask the assistant to start one/)
+})
+
+test('/pm status prints the brief; decide records the human\'s decision with no quote', async () => {
+  const store = await planned()
+  const ctx = { now: NOW, terms: CLAUDE_TERMS, onChange: (p: Project | undefined) => void seen.push(p) }
+  const seen: (Project | undefined)[] = []
+  assert.match((await runCommand(store, '', ctx)).text, /^<pm-brief>/)
+  assert.match((await runCommand(store, 'decide', ctx)).text, /^<pm-brief>/)
+  const r = await runCommand(store, 'decide  use SQLite ', ctx)
+  assert.deepEqual(r, { text: 'Recorded D1: use SQLite', context: ['The human recorded decision D1 themselves: use SQLite'] })
+  assert.equal((await store.load()).decisions[0]!.text, 'use SQLite')
+  assert.equal(seen.length, 1)
+})
+
+test('/pm answer settles an open question, passes an ending answer on, and refuses an unknown id', async () => {
+  const store = await planned()
+  const ctx = { now: NOW, terms: CLAUDE_TERMS }
+  await runTool('pm_ask', { text: 'SQLite or Postgres?' }, { store, now: NOW })
+  assert.deepEqual(await runCommand(store, 'answer Q1 SQLite, keep it small', ctx), {
+    text: 'Answered Q1.', context: ['The human answered Q1 (SQLite or Postgres?): SQLite, keep it small'],
+  })
+  assert.equal((await store.load()).questions[0]!.status, 'answered')
+  assert.deepEqual(await runCommand(store, 'answer Q1 again', ctx), { text: 'Q1 is not an open question.' })
+  await runTool('pm_end', { summary: 'API shipped' }, { store, now: NOW })
+  const r = await runCommand(store, 'answer Q2 yes, end it', ctx)
+  assert.equal(r.text, 'Passed your answer on. /pm end ends the plan directly.')
+  assert.equal((await store.load()).questions[1]!.status, 'open')
+  assert.equal((await store.prompts()).at(-1), 'yes, end it')
+})
+
+test('/pm end ends the plan for the human and tells the adapter there is no plan to show', async () => {
+  const store = await planned()
+  const seen: (Project | undefined)[] = []
+  const r = await runCommand(store, 'end shipped it', { now: NOW, terms: CLAUDE_TERMS, onChange: p => void seen.push(p) })
+  assert.equal(r.text, 'Ended this session\'s plan. The [pm] lines stop; a new goal starts a new one.')
+  assert.deepEqual(r.context, ['The human ended the plan with /pm end: shipped it. Start a new plan (pm_init) only when they set a new goal.'])
+  assert.equal(await store.exists(), false)
+  assert.deepEqual(seen, [undefined])
+  assert.match((await store.readLog(1))[0]!.text, /^shipped it \(\/pm end\)$/)
+})

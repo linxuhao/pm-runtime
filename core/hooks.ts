@@ -5,14 +5,65 @@
 
 import { addDecision, endPlan, type Project } from './model'
 import type { HostTerms } from './method'
-import { focusPath, renderBrief, renderPmContext } from './render'
+import { focusPath, renderBrief, renderLines, renderPmContext } from './render'
 import type { Store } from './store'
-import { runTool } from './tools'
+import { runTool, type ToolContext, type ToolName } from './tools'
 
 export type AgentKind = 'worker' | 'reviewer'
 
 /** Called with the books after a change; undefined once the plan has ended. */
 type OnChange = (project: Project | undefined) => unknown
+
+// ---- what an adapter holds between hooks ---------------------------------------------
+
+/**
+ * Kept in the adapter's memory, not in the books: the prompts typed before pm_init (so the
+ * one that set the goal can be quoted), and the nudges waiting for the next prompt's [pm] lines.
+ */
+export type Pending = { early: { at: string; text: string }[]; nudges: string[] }
+
+/** Prompts typed before pm_init that are kept. */
+export const EARLY_PROMPTS = 10
+
+export const freshPending = (): Pending => ({ early: [], nudges: [] })
+
+/** A prompt typed while the session has no plan: kept in memory until pm_init. */
+export const rememberEarly = (pending: Pending, text: string, at: string): void => {
+  pending.early.push({ at, text })
+  pending.early.splice(0, Math.max(0, pending.early.length - EARLY_PROMPTS))
+}
+
+/**
+ * A prompt the human typed while the session has a plan: kept, so a decision can quote it,
+ * and answered with the block the model reads beside it: the [pm] lines, after the whole
+ * brief when the conversation may not hold it (fresh). The nudges waiting are shown once.
+ */
+export const promptContext = async (
+  store: Store,
+  pending: Pending,
+  prompt: { text: string; now: string; fresh: boolean },
+): Promise<string> => {
+  await store.rememberPrompt(prompt.text, prompt.now)
+  const project = await store.load()
+  const rt = await store.runtime()
+  const lines = renderLines(project, { turnsSinceLog: rt.turns - rt.last_log_turn, nudges: pending.nudges, workers: rt.dispatches })
+  pending.nudges.length = 0
+  return prompt.fresh ? `${renderBrief(project, rt.dispatches)}\n${lines}` : lines
+}
+
+/**
+ * Runs one pm_* tool as the main session called it. pm_init also stores the prompts typed
+ * before it, and drops the nudges about an ended plan's turns.
+ */
+export const runPmTool = async (name: ToolName, input: Record<string, unknown>, ctx: ToolContext & { pending: Pending }): Promise<string> => {
+  const out = await runTool(name, input, ctx)
+  if (name === 'pm_init') {
+    // The prompts typed before the plan began can be quoted too, the goal's among them.
+    for (const p of ctx.pending.early.splice(0)) await ctx.store.rememberPrompt(p.text, p.at)
+    ctx.pending.nudges.length = 0
+  }
+  return out
+}
 
 // ---- dispatch and report -------------------------------------------------------------
 

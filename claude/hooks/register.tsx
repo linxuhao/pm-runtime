@@ -2,13 +2,13 @@
 // and moves between releases; the rules live in src/.
 import { atom, read, update, type Register } from 'claude-code'
 
-import { afterCompaction, countTurn, dispatchNode, recordDispatch, recordReport, runCommand, turnNudges, workerCompactionContext, calledNode } from '../src/hooks'
+import { afterCompaction, countTurn, dispatchNode, freshPending, promptContext, recordDispatch, recordReport, rememberEarly, runCommand, runPmTool, turnNudges, workerCompactionContext, calledNode } from '../src/hooks'
 import { PmError, type Project } from '../src/model'
-import { renderBrief, renderLines, renderPmContext } from '../src/render'
+import { renderPmContext } from '../src/render'
 import { formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/time'
 import { CLAUDE_TERMS, methodText, TIME_RULE } from '../src/method'
 import { Store, type Key } from '../src/store'
-import { INIT_SPEC, runTool, SPECS, type ToolName } from '../src/tools'
+import { INIT_SPEC, SPECS, type ToolName } from '../src/tools'
 
 const specOf = (name: ToolName) => SPECS.find(spec => spec.name === name)!
 import { PANE_ID, toView, type View } from '../src/view'
@@ -20,8 +20,6 @@ const REVIEWER = 'pm-runtime:reviewer'
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit'])
 /** Calls that do the work itself; reading and searching with the human is exploration. */
 const WORK_TOOLS = new Set([...EDIT_TOOLS, 'Bash'])
-/** Prompts typed before pm_init, kept in memory so the one that set the goal can be quoted. */
-const EARLY_PROMPTS = 10
 const HUMAN_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 
 // The session's books, kept with the transcript (see src/store.ts). Literal refs: the
@@ -45,9 +43,9 @@ const S = {
   briefNext: false,
   toolsRegistered: false,
   turn: { work: 0, edits: 0, logged: false, dispatched: false },
-  nudges: [] as string[],
+  /** Prompts typed before pm_init, and nudges for the next prompt's [pm] lines (src/hooks.ts). */
+  pending: freshPending(),
   fired: {} as Record<string, number>,
-  early: [] as { at: string; text: string }[],
   /** The tail of the queue every read-modify-write of the books runs on. */
   chain: Promise.resolve() as Promise<unknown>,
   /** The [time] lines: on or off, the human's zone, and when the model last saw one. */
@@ -192,25 +190,13 @@ async function runPm($: any, call: any, name: ToolName) {
   const s = await ensure($)
   const input = toolInput(call)
   try {
-    const text = await serial(async () => {
-      const out = await runTool(name, input, {
-        store: s,
-        now: now(),
-        onChange: project => publish($, project),
-        workers: name === 'pm_status' ? (await s.runtime()).dispatches : undefined,
-      })
-      // The prompts typed before the plan began can be quoted too, the goal's among them.
-      if (name === 'pm_init') {
-        for (const p of S.early.splice(0)) await s.rememberPrompt(p.text, p.at)
-        // Nudges about an ended plan's turns are not the new plan's.
-        S.nudges.length = 0
-      }
-      if (name === 'pm_log' || name === 'pm_done') {
-        const rt = await s.runtime()
-        await s.saveRuntime({ ...rt, last_log_turn: rt.turns })
-      }
-      return out
-    })
+    const text = await serial(async () => runPmTool(name, input, {
+      store: s,
+      now: now(),
+      onChange: project => publish($, project),
+      workers: name === 'pm_status' ? (await s.runtime()).dispatches : undefined,
+      pending: S.pending,
+    }))
     if (name === 'pm_init') {
       await registerTools($)
       return { result: `${text}\n\n${METHOD}` }
@@ -237,7 +223,7 @@ export const register: Register = (on, options) => {
   S.stamps = opts.timestamps !== false
   S.timeZone = typeof opts.timezone === 'string' ? opts.timezone.trim() : ''
   const turn = S.turn
-  const nudges = S.nudges
+  const nudges = S.pending.nudges
   const fired = S.fired
 
   // ---- start -----------------------------------------------------------------
@@ -247,7 +233,7 @@ export const register: Register = (on, options) => {
     const ran = await next(e)
     // A new session (or a reload) offers the tools anew.
     S.toolsRegistered = false
-    S.early.length = 0
+    S.pending.early.length = 0
     const s = await ensure($)
     await $.tool.register({ name: 'pm_init', description: INIT_SPEC.description, inputSchema: INIT_SPEC.inputSchema, isDeferred: false })
     await $.command.register({
@@ -303,19 +289,11 @@ export const register: Register = (on, options) => {
     count('prompt.submit')
     const s = await ensure($)
     if (!(await s.exists())) {
-      S.early.push({ at: now(), text: e.text })
-      S.early.splice(0, Math.max(0, S.early.length - EARLY_PROMPTS))
+      rememberEarly(S.pending, e.text, now())
       return next(time.length ? withTime : e)
     }
     const fresh = S.briefNext || (await $.state.get(BRIEFED)).value !== true
-    const block = await serial(async () => {
-      await s.rememberPrompt(e.text, now())
-      const project = await s.load()
-      const rt = await s.runtime()
-      const lines = renderLines(project, { turnsSinceLog: rt.turns - rt.last_log_turn, nudges, workers: rt.dispatches })
-      nudges.length = 0
-      return fresh ? `${renderBrief(project, rt.dispatches)}\n${lines}` : lines
-    })
+    const block = await serial(() => promptContext(s, S.pending, { text: e.text, now: now(), fresh }))
     if (fresh) await $.state.set(BRIEFED, true)
     S.briefNext = false
     return next({ ...e, context: [...withTime.context, block] })

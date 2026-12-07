@@ -278,6 +278,11 @@ export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): P
   }
   await store.save(before, after)
   if (log) await store.log({ at: now, ...log })
+  // A turn that logged is not nudged for a missing pm_log.
+  if (name === 'pm_log' || name === 'pm_done') {
+    const rt = await store.runtime()
+    await store.saveRuntime({ ...rt, last_log_turn: rt.turns })
+  }
   if (after !== before) await ctx.onChange?.(after)
   return name === 'pm_focus' || name === 'pm_plan' ? `${reply}\nNow: ${focusPath(after)}` : reply
 }

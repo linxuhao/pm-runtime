@@ -4,7 +4,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  afterCompaction, calledNode, countTurn, dispatchNode, recordDispatch, recordReport, runCommand, turnNudges, workerCompactionContext,
+  afterCompaction, calledNode, countTurn, dispatchNode, EARLY_PROMPTS, freshPending, promptContext, recordDispatch, recordReport, rememberEarly,
+  runCommand, runPmTool, turnNudges, workerCompactionContext,
 } from '../../core/hooks'
 import { CLAUDE_TERMS, methodText, type HostTerms } from '../../core/method'
 import { PmError, type Project } from '../../core/model'
@@ -274,4 +275,44 @@ test('/pm end ends the plan for the human and tells the adapter there is no plan
   assert.equal(await store.exists(), false)
   assert.deepEqual(seen, [undefined])
   assert.match((await store.readLog(1))[0]!.text, /^shipped it \(\/pm end\)$/)
+})
+
+// ---- what an adapter holds between hooks ------------------------------------------------
+
+test('prompts before pm_init are kept in memory, the newest few, and pm_init stores them so the goal can be quoted', async () => {
+  const pending = freshPending()
+  for (let i = 0; i < EARLY_PROMPTS + 2; i += 1) rememberEarly(pending, `prompt ${i}`, NOW)
+  assert.equal(pending.early.length, EARLY_PROMPTS)
+  assert.equal(pending.early[0]!.text, 'prompt 2')
+  pending.nudges.push('a nudge about an older plan')
+  const store = new Store(memBackend())
+  await runPmTool('pm_init', { goal: 'Ship search' }, { store, now: NOW, pending })
+  assert.deepEqual([pending.early, pending.nudges], [[], []])
+  assert.equal((await store.prompts()).at(-1), `prompt ${EARLY_PROMPTS + 1}`)
+  await runPmTool('pm_decide', { text: 'twelve', quote: `prompt ${EARLY_PROMPTS + 1}` }, { store, now: NOW, pending })
+})
+
+test('a prompt with a plan is remembered and answered with the [pm] lines, after the brief when fresh; nudges show once', async () => {
+  const store = await planned()
+  const pending = freshPending()
+  pending.nudges.push('the worker a1 on n1 error: read what it wrote')
+  const fresh = await promptContext(store, pending, { text: 'Go on with the API', now: NOW, fresh: true })
+  assert.match(fresh, /^<pm-brief>[\s\S]*<\/pm-brief>\n\[pm\] goal: Ship search\n/)
+  assert.match(fresh, /\[pm\] the worker a1 on n1 error/)
+  assert.deepEqual(pending.nudges, [])
+  const lines = await promptContext(store, pending, { text: 'and the docs', now: NOW, fresh: false })
+  assert.ok(lines.startsWith('[pm] goal: Ship search') && !lines.includes('<pm-brief>'))
+  assert.match(lines, /\[pm\] outside the focus\?/)
+  assert.deepEqual((await store.prompts()).slice(-2), ['Go on with the API', 'and the docs'])
+})
+
+test('pm_log and pm_done mark the turn as logged', async () => {
+  const store = await planned()
+  await countTurn(store, false)
+  await countTurn(store, false)
+  await runTool('pm_log', { text: 'wired the API' }, { store, now: NOW })
+  assert.equal((await store.runtime()).last_log_turn, 2)
+  await countTurn(store, false)
+  await runTool('pm_done', { node: 'n2', evidence: 'docs merged' }, { store, now: NOW })
+  assert.equal((await store.runtime()).last_log_turn, 3)
 })

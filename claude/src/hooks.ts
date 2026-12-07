@@ -23,18 +23,34 @@ export const dispatchNode = (project: Project, prompt: string): string | undefin
   return named && project.plan.nodes.some(n => n.id === named) ? named : project.focus.at(-1)?.node
 }
 
-/** Remembers which node an agent serves, until it reports, and logs the dispatch. */
+/** The node an earlier dispatch of this Agent tool call served, when a host resumes it. */
+export const calledNode = async (store: Store, toolUseId?: string): Promise<string | undefined> =>
+  toolUseId ? (await store.runtime()).calls[toolUseId] : undefined
+
+/**
+ * Remembers which node an agent serves, until it reports, and logs the dispatch. An agent
+ * that was dispatched before (a host may raise a spawn again when it resumes one) keeps the
+ * node it was dispatched for, whatever the new prompt says. Answers the node it serves.
+ */
 export const recordDispatch = async (
   store: Store,
-  dispatch: { agentId?: string; node?: string; kind: AgentKind; description: string },
+  dispatch: { agentId?: string; toolUseId?: string; node?: string; kind: AgentKind; description: string },
   now: string,
-): Promise<void> => {
-  const { agentId, node } = dispatch
+): Promise<string | undefined> => {
+  const { agentId, toolUseId } = dispatch
+  const rt = await store.runtime()
+  const prior = agentId ? (rt.dispatches[agentId] ?? rt.served[agentId]) : undefined
+  const node = prior ?? dispatch.node
   if (agentId && node) {
-    const rt = await store.runtime()
-    await store.saveRuntime({ ...rt, dispatches: { ...rt.dispatches, [agentId]: node } })
+    await store.saveRuntime({
+      ...rt,
+      dispatches: { ...rt.dispatches, [agentId]: node },
+      calls: toolUseId ? { ...rt.calls, [toolUseId]: node } : rt.calls,
+    })
   }
-  await store.log({ at: now, kind: dispatch.kind === 'worker' ? 'dispatch' : 'review-dispatch', text: `${agentId ?? '?'} ${dispatch.description}`, node })
+  const kind = prior ? 'resume' : dispatch.kind === 'worker' ? 'dispatch' : 'review-dispatch'
+  await store.log({ at: now, kind, text: `${agentId ?? '?'} ${dispatch.description}`, node })
+  return node
 }
 
 /** A worker's or reviewer's final report. status is 'completed' when it finished its work. */
@@ -56,7 +72,8 @@ export const recordReport = async (
   await store.log({ at: ctx.now, kind: report.kind === 'worker' ? 'report' : 'review', text: `${report.agentId} ${report.status}: ${first}${node ? '' : ' (node unknown)'}`, node })
   if (node) {
     const { [report.agentId]: _done, ...rest } = rt.dispatches
-    await store.saveRuntime({ ...(await store.runtime()), dispatches: rest })
+    const now_ = await store.runtime()
+    await store.saveRuntime({ ...now_, dispatches: rest, served: { ...now_.served, [report.agentId]: node } })
   }
   if (report.kind === 'worker' && node && report.status === 'completed') {
     const project = await store.load()

@@ -29,12 +29,22 @@ export type Runtime = {
   last_log_turn: number
   /** Agent id → the node it was dispatched for, until the agent reports. */
   dispatches: Record<string, string>
+  /** Agent id → its node, after it reported: an agent that resumes keeps serving that node. */
+  served: Record<string, string>
+  /** Agent tool call id → the node it was dispatched for: a resumed spawn of that call keeps it. */
+  calls: Record<string, string>
   /** Compactions of the main conversation seen, and briefs appended to them. */
   compactions: number
   compaction_briefs: number
 }
 
-const freshRuntime = (): Runtime => ({ turns: 0, last_log_turn: 0, dispatches: {}, compactions: 0, compaction_briefs: 0 })
+const freshRuntime = (): Runtime => ({ turns: 0, last_log_turn: 0, dispatches: {}, served: {}, calls: {}, compactions: 0, compaction_briefs: 0 })
+
+/** The newest 100 entries of a map kept in the runtime. */
+const newest100 = (m: Record<string, string>): Record<string, string> => {
+  const ids = Object.keys(m)
+  return ids.length > 100 ? Object.fromEntries(ids.slice(-100).map(k => [k, m[k]!])) : m
+}
 
 type Saved = Omit<Project, 'decisions'>
 
@@ -144,8 +154,6 @@ export class Store {
   }
 
   async saveRuntime(r: Runtime): Promise<void> {
-    const ids = Object.keys(r.dispatches)
-    const dispatches = ids.length > 100 ? Object.fromEntries(ids.slice(-100).map(k => [k, r.dispatches[k]!])) : r.dispatches
-    await this.backend.set('runtime', { ...r, dispatches })
+    await this.backend.set('runtime', { ...r, dispatches: newest100(r.dispatches), served: newest100(r.served), calls: newest100(r.calls) })
   }
 }

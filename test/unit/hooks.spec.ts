@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  afterCompaction, countTurn, dispatchNode, recordDispatch, recordReport, runCommand, turnNudges, workerCompactionContext,
+  afterCompaction, calledNode, countTurn, dispatchNode, recordDispatch, recordReport, runCommand, turnNudges, workerCompactionContext,
 } from '../../core/hooks'
 import { CLAUDE_TERMS, methodText, type HostTerms } from '../../core/method'
 import { PmError, type Project } from '../../core/model'
@@ -153,6 +153,23 @@ test('a completed worker\'s report logs it, forgets the dispatch and moves its n
   assert.equal(seen.length, 1)
   const logged = (await store.readLog(5)).find(l => l.kind === 'report')!
   assert.deepEqual([logged.node, logged.text], ['n1', 'a1 completed: done: tests pass'])
+})
+
+test('an agent resumed after its report keeps its node, not the focus of the moment', async () => {
+  // Seen live: a worker sent to n2 reported, then woke up for its own background work; the
+  // host raised the spawn again with another prompt while n5 was the focus.
+  const store = await planned()
+  assert.equal(await recordDispatch(store, { agentId: 'a1', toolUseId: 't1', node: 'n2', kind: 'worker', description: 'research' }, NOW), 'n2')
+  await recordReport(store, { agentId: 'a1', kind: 'worker', status: 'completed', text: 'interim' }, { now: NOW })
+  assert.deepEqual((await store.runtime()).served, { a1: 'n2' })
+  // The same Agent call names its node before the host gives the agent id.
+  assert.equal(await calledNode(store, 't1'), 'n2')
+  assert.equal(await calledNode(store, 't2'), undefined)
+  // Resumed with the focus (n1) as the guess: it still serves n2, logged as a resume.
+  assert.equal(await recordDispatch(store, { agentId: 'a1', toolUseId: 't1', node: 'n1', kind: 'worker', description: 'research' }, NOW), 'n2')
+  assert.equal((await store.readLog(1))[0]!.kind, 'resume')
+  await recordReport(store, { agentId: 'a1', kind: 'worker', status: 'completed', text: 'final' }, { now: NOW })
+  assert.equal((await store.load()).plan.nodes.find(n => n.id === 'n1')?.state, 'doing')
 })
 
 test('a reviewer\'s report moves nothing; a failed or unknown agent is flagged and moves nothing', async () => {

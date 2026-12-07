@@ -2,7 +2,7 @@
 // and moves between releases; the rules live in src/.
 import { atom, read, update, type Register } from 'claude-code'
 
-import { afterCompaction, countTurn, dispatchNode, recordDispatch, recordReport, runCommand, turnNudges, workerCompactionContext } from '../src/hooks'
+import { afterCompaction, countTurn, dispatchNode, recordDispatch, recordReport, runCommand, turnNudges, workerCompactionContext, calledNode } from '../src/hooks'
 import { PmError, type Project } from '../src/model'
 import { renderBrief, renderLines, renderPmContext } from '../src/render'
 import { formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/time'
@@ -391,12 +391,13 @@ export const register: Register = (on, options) => {
     const project = await load($).catch(() => undefined)
     if (!project) return next(e)
     count('dispatch')
-    const node = dispatchNode(project, e.prompt)
+    const s = await ensure($)
+    // A resumed spawn of an earlier Agent call keeps that call's node, not the focus of the moment.
+    const node = (await calledNode(s, e.tool_use_id)) ?? dispatchNode(project, e.prompt)
     const ran = await next({ ...e, prompt: `${e.prompt}\n\n${renderPmContext(project, node)}` })
     if (ran.deny) return ran
-    const s = await ensure($)
     const kind = e.subagentType === WORKER ? 'worker' : 'reviewer'
-    await serial(() => recordDispatch(s, { agentId: ran.agentId, node, kind, description: e.description }, now()))
+    await serial(() => recordDispatch(s, { agentId: ran.agentId, toolUseId: e.tool_use_id, node, kind, description: e.description }, now()))
     return ran
   }).catch(($, e, next) => next(e))
 

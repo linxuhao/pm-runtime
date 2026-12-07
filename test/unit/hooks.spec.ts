@@ -87,7 +87,7 @@ const planned = async () => {
 }
 
 const OTHER_TERMS: HostTerms = {
-  worker: 'pm worker', dispatch: 'the subagent tool, naming the node', isolation: 'each work in their own checkout',
+  worker: 'pm worker', dispatch: 'the subagent tool, naming the node', nameNode: 'Name the node first.', isolation: 'each work in their own checkout',
   review: 'a reviewer subagent', goalLoop: '', endCommand: 'their /pm end', assistant: 'the assistant',
 }
 

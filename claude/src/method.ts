@@ -8,6 +8,8 @@ export type HostTerms = {
   worker: string
   /** "...goes to a subagent: <dispatch>. Keep your own context..." */
   dispatch: string
+  /** "...what to watch for. <nameNode> The runtime appends a <pm-context> block..." */
+  nameNode: string
   /** "Workers that write files at the same time <isolation>, or run one after another." */
   isolation: string
   /** "Check it (yourself, or with <review> for anything non-trivial) before pm_done." */
@@ -24,6 +26,7 @@ export type HostTerms = {
 export const CLAUDE_TERMS: HostTerms = {
   worker: 'pm-runtime:worker',
   dispatch: 'the Agent tool with subagent_type\n  "pm-runtime:worker"',
+  nameNode: 'Name the node as "node: <id>" if it is not the current focus.',
   isolation: 'each get their own worktree (isolation:\n  "worktree")',
   review: 'a\n  "pm-runtime:reviewer" agent',
   goalLoop: ' (a /goal loop included)',
@@ -63,7 +66,7 @@ Dispatch:
 - Content work with a clear intent and more than a few tool calls (implementing, investigating,
   running and fixing tests) goes to a subagent: ${t.dispatch}. Keep your own context for the plan, the human and review.
 - Write the worker's prompt yourself, for the situation: the intent, what you know, a suggested
-  approach, what to watch for. Name the node as "node: <id>" if it is not the current focus. The
+  approach, what to watch for. ${t.nameNode} The
   runtime appends a <pm-context> block with the node, the decisions in force and the open
   questions, so you need not copy those.
 - Workers that write files at the same time ${t.isolation}, or run one after another.

@@ -141,7 +141,6 @@ const sessionStart = (input: HookInput, env: HookEnv) =>
     if (plan && source === 'compact') parts.push(await afterCompaction(s.store))
     else if (plan && source !== 'fork') parts.push(renderBrief(await s.store.load(), (await s.store.runtime()).dispatches))
     if (source === 'fork' && s.journal.forkedFrom) parts.push(s.journal.lost ? `[pm] This session is a fork; ${s.journal.lost}.` : plan ? FORK_LINE : undefined)
-    s.state.briefNext = false
     return context('SessionStart', parts)
   })
 
@@ -157,8 +156,7 @@ const userPrompt = (input: HookInput, env: HookEnv) =>
       rememberEarly(s.state, text, iso(env))
       return context('UserPromptSubmit', [time])
     }
-    const block = await promptContext(s.store, s.state, { text, now: iso(env), fresh: s.state.briefNext })
-    s.state.briefNext = false
+    const block = await promptContext(s.store, s.state, { text, now: iso(env), fresh: false })
     return context('UserPromptSubmit', [time, block])
   })
 
@@ -228,18 +226,30 @@ const postToolUse = (input: HookInput, env: HookEnv) =>
 
 // ---- SubagentStop: a worker's or reviewer's report moves its node to review ----
 
+/** Reports waiting for their spawn to be bound: a few, for minutes (one binds within seconds or never). */
+export const REPORTS_KEPT = 10
+export const REPORT_WAIT_MS = 10 * 60_000
+
+const keepReport = (state: HookState, agentId: string, text: string, now: number): void => {
+  const kept = Object.entries(state.reports).filter(([, r]) => now - (r.at ?? 0) < REPORT_WAIT_MS)
+  state.reports = Object.fromEntries([...kept, [agentId, { text, at: now }] as const].slice(-REPORTS_KEPT))
+}
+
 const subagentStop = (input: HookInput, env: HookEnv) =>
   open(input, env, async s => {
     const agentId = input.agent_id
     if (!agentId || !(await s.store.exists())) return undefined
     const text = (input.last_assistant_message ?? '').trim()
     const rt = await s.store.runtime()
-    if (!rt.dispatches[agentId]) {
+    if (!rt.dispatches[agentId] && rt.served[agentId]) {
+      // It reported before and ran again (the PM sent it more work): it still serves its node.
+      await recordDispatch(s.store, { agentId, kind: rt.kinds[agentId] ?? 'worker', description: 'ran again' }, iso(env))
+    } else if (!rt.dispatches[agentId]) {
       // Its spawn is not bound yet (PostToolUse comes after a child that answered at once).
-      if (Object.keys(s.state.spawns).length) s.state.reports[agentId] = { text }
+      if (Object.keys(s.state.spawns).length) keepReport(s.state, agentId, text, env.clock())
       return undefined
     }
-    const kind = rt.kinds[agentId] ?? 'worker'
+    const kind = (await s.store.runtime()).kinds[agentId] ?? 'worker'
     const nudge = await recordReport(s.store, { agentId, kind, status: text ? 'completed' : 'ended without a report', text }, { now: iso(env) })
     if (nudge) s.state.nudges.push(nudge)
     return undefined

@@ -14,28 +14,31 @@ import { fileOf, Journal, stemOf, withLock, type ForkSource, type JournalOptions
  * Kept between hook processes, not in the books (a fork starts without it): the prompts
  * typed before pm_init and the nudges for the next [pm] lines (the core's Pending), the turn's
  * counts, when the model last saw a [time], the spawns not yet bound to an agent, a pm_end
- * proposal's turn, and when a hook last ran.
+ * proposal's turn, when a hook last ran, and whether a fork's books were looked for.
  */
 export type HookState = {
   early: { at: string; text: string }[]
   nudges: string[]
   turn: { id: string; work: number; edits: number; logged: boolean; dispatched: boolean; lined: boolean }
   lastStampAt: number
-  /** The conversation may not hold the brief: the next prompt carries it. */
-  briefNext: boolean
   /** spawn_agent call id → what it was dispatched as, until PostToolUse names its agent. */
   spawns: Record<string, { node?: string; kind: 'worker' | 'reviewer'; description: string }>
-  /** Agent id → a report that came before its spawn was bound (a child that answered at once). */
-  reports: Record<string, { text: string }>
+  /** Agent id → a report that came before its spawn was bound (a child that answered at once), and when (ms). */
+  reports: Record<string, { text: string; at: number }>
   /** The turn in which the model proposed ending: every further tool call in it is refused (D10). */
   proposedTurn?: string
   /** When a hook last ran for this session: none means the hooks are not trusted yet. */
   hookAt?: string
+  /**
+   * A fork's source was found and its books at the cut taken: whatever they held (none, when the
+   * source had no plan then) is final, so the source's rollout is not read again on every call.
+   */
+  forkTaken?: boolean
 }
 
 export const freshState = (): HookState => ({
   early: [], nudges: [], turn: { id: '', work: 0, edits: 0, logged: false, dispatched: false, lined: false },
-  lastStampAt: 0, briefNext: false, spawns: {}, reports: {},
+  lastStampAt: 0, spawns: {}, reports: {},
 })
 
 export type Session = { id: string; dir: string; journal: Journal; store: Store; state: HookState }
@@ -57,8 +60,6 @@ export const withSession = async <T>(
 ): Promise<T> => {
   await mkdir(dir, { recursive: true })
   return withLock(lockOf(dir, sessionId), async () => {
-    const fork = !hasBooks(dir, sessionId) && options.fork ? await options.fork().catch(() => undefined) : undefined
-    const journal = await Journal.open(dir, sessionId, options.clock ?? Date.now, fork, options.journal)
     const path = stateOf(dir, sessionId)
     const raw = existsSync(path) ? await readFile(path, 'utf8').catch(() => '') : ''
     let state = freshState()
@@ -67,6 +68,9 @@ export const withSession = async <T>(
     } catch {
       // A state file a crash cut: start the hook state over; the books are not in it.
     }
+    const fork = !hasBooks(dir, sessionId) && !state.forkTaken && options.fork ? await options.fork().catch(() => undefined) : undefined
+    const journal = await Journal.open(dir, sessionId, options.clock ?? Date.now, fork, options.journal)
+    if (fork) state.forkTaken = true
     const result = await fn({ id: sessionId, dir, journal, store: new Store(journal), state })
     const text = JSON.stringify(state)
     if (text !== raw) {

@@ -295,6 +295,19 @@ test('ending: a proposal is one open question listing what is left; ending answe
   assert.throws(() => proposeEnd(p, '  ', NOW), PmError)
 })
 
+test('a pm_end proposal says the turn ends with it, unless the host supplies what happens to the turn', async () => {
+  const propose = async (turnEnd?: string) => {
+    const store = new Store(memBackend())
+    await runTool('pm_init', { goal: 'Ship search' }, { store, now: NOW })
+    return runTool('pm_end', { summary: 'shipped' }, { store, now: NOW, turnEnd })
+  }
+  // Claude Code and DSH: the call ends the turn; the words stay as they were.
+  assert.equal(await propose(), 'Proposed ending as Q1. Your turn ends with this call: the human answers. ' +
+    'If they agree, pm_end with their words as quote; if not, pm_answer withdraw and go on.')
+  assert.equal(await propose('Finish your reply now.'), 'Proposed ending as Q1. Finish your reply now. ' +
+    'If they agree, pm_end with their words as quote; if not, pm_answer withdraw and go on.')
+})
+
 test('an ended plan is no plan: exists is false, load refuses, init starts clean', async () => {
   const { endPlan } = await import('../../core/model')
   const store = new Store(memBackend())

@@ -9,7 +9,7 @@ import { runPmTool } from '../src/hooks'
 import { PmError } from '../src/model'
 import { INIT_SPEC, SPECS, type ToolName } from '../src/tools'
 import { findRollout, forkSourceOf, rolloutHeader, withSession } from './session'
-import { METHOD, PROPOSAL_NOTE, REFUSAL } from './terms'
+import { METHOD, PROPOSAL_NO_TURN, PROPOSAL_TURN_END, REFUSAL } from './terms'
 
 export const VERSION = '0.1.0'
 
@@ -68,6 +68,7 @@ export const callTool = async (params: { name?: string; arguments?: Record<strin
     const header = rollout ? await rolloutHeader(rollout) : undefined
     return header?.forkedFrom && header.ordinal !== undefined ? forkSourceOf(deps.codexHome, header.forkedFrom, header.ordinal) : undefined
   }
+  const turnId = typeof turn.turn_id === 'string' ? turn.turn_id : undefined
   try {
     const text = await withSession(deps.dir, sessionId, async s => {
       let out = await runPmTool(name as ToolName, input, {
@@ -75,13 +76,11 @@ export const callTool = async (params: { name?: string; arguments?: Record<strin
         now: new Date(clock()).toISOString(),
         workers: name === 'pm_status' ? (await s.store.runtime()).dispatches : undefined,
         pending: s.state,
+        turnEnd: turnId ? PROPOSAL_TURN_END : PROPOSAL_NO_TURN,
       })
       if (name === 'pm_init') out = `${out}\n\n${METHOD}`
-      if (name === 'pm_end' && !input.quote) {
-        // A tool cannot end a Codex turn: PreToolUse refuses every further call in this one (D10).
-        if (typeof turn.turn_id === 'string') s.state.proposedTurn = turn.turn_id
-        out = `${out}\n${PROPOSAL_NOTE}`
-      }
+      // A tool cannot end a Codex turn: PreToolUse refuses every further call in this one (D10).
+      if (name === 'pm_end' && !input.quote && turnId) s.state.proposedTurn = turnId
       if (name === 'pm_status' && !s.state.hookAt) {
         out += '\n\n[pm] No pm-runtime hook has run in this session, so there are no [pm] lines and no quotes to check: ' +
           'the human has to trust the plugin\'s hooks (/hooks in the Codex TUI, then trust them).'

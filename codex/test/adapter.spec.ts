@@ -9,10 +9,10 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import { handle, type HookEnv, type HookInput } from '../adapter/hooks'
-import { fileOf, historyOf, Journal, withLock } from '../adapter/journal'
+import { breakStale, fileOf, historyOf, Journal, withLock } from '../adapter/journal'
 import { callTool, serve, toolList } from '../adapter/mcp'
 import { codexHomeOfPlugin, codexHomeOfRollout, dataDirOf, forkSourceOf, withSession } from '../adapter/session'
-import { childRole, CODEX_TERMS, METHOD, PROPOSAL_DENIAL, PROPOSAL_NOTE, REFUSAL, REVIEWER_TEXT, WORKER_TEXT } from '../adapter/terms'
+import { childRole, CODEX_TERMS, METHOD, PROPOSAL_DENIAL, PROPOSAL_NO_TURN, PROPOSAL_TURN_END, REFUSAL, REVIEWER_TEXT, WORKER_TEXT } from '../adapter/terms'
 import { methodText, TIME_RULE } from '../src/method'
 
 const T0 = Date.UTC(2026, 11, 7, 9, 0)
@@ -221,12 +221,34 @@ test('a spawn with a node: line gets the worker text and <pm-context>; its repor
   assert.deepEqual(b.state.reports, {})
 })
 
+test('reports that never bind are kept a few, for minutes; a worker that stops again after its report is logged again', async () => {
+  const h = await planned()
+  await h.hook({ hook_event_name: 'UserPromptSubmit', turn_id: 't2', prompt: 'build the API now' })
+  await h.hook({ hook_event_name: 'PreToolUse', turn_id: 't2', tool_name: 'spawn_agent', tool_use_id: 'c1', tool_input: { message: 'node: n1\nbuild the API' } })
+  // A spawn waits to be bound: stops of agents that are not its child are kept, a few and not for long.
+  await h.hook({ hook_event_name: 'SubagentStop', agent_id: 'old', last_assistant_message: 'stale' })
+  h.tick(11 * 60_000)
+  for (let i = 0; i < 12; i += 1) await h.hook({ hook_event_name: 'SubagentStop', agent_id: `x${i}`, last_assistant_message: 'not ours' })
+  let b = await h.books()
+  assert.deepEqual(Object.keys(b.state.reports), ['x2', 'x3', 'x4', 'x5', 'x6', 'x7', 'x8', 'x9', 'x10', 'x11'])
+  await h.hook({ hook_event_name: 'PostToolUse', turn_id: 't2', tool_name: 'spawn_agent', tool_use_id: 'c1', tool_response: { agent_id: 'a1' } })
+  await h.hook({ hook_event_name: 'SubagentStop', agent_id: 'a1', last_assistant_message: 'API built' })
+  // The PM sent it more work, and it stopped again: it still serves n1, and its second report is in the log.
+  await h.hook({ hook_event_name: 'SubagentStop', agent_id: 'a1', last_assistant_message: 'and the docs fixed' })
+  b = await h.books()
+  assert.ok(b.log.some(l => l.kind === 'resume' && l.node === 'n1' && l.text.startsWith('a1 ')))
+  assert.ok(b.log.some(l => l.kind === 'report' && l.node === 'n1' && l.text.includes('and the docs fixed')))
+  assert.equal(b.rt.dispatches.a1, undefined)
+  assert.equal(b.rt.served.a1, 'n1')
+})
+
 test('D10: after a pm_end proposal every further tool call in that turn is refused, completing a goal excepted', async () => {
   const h = await planned()
   await h.hook({ hook_event_name: 'UserPromptSubmit', turn_id: 't2', prompt: 'wrap up' })
   const proposal = await h.text(h.tool('pm_end', { summary: 'search shipped' }, 't2'))
-  assert.match(proposal.text, /^Proposed ending as Q1/)
-  assert.ok(proposal.text.endsWith(PROPOSAL_NOTE))
+  // One account of the turn: Codex's, in place of the core's "Your turn ends with this call".
+  assert.equal(proposal.text, `Proposed ending as Q1. ${PROPOSAL_TURN_END} If they agree, pm_end with their words as quote; if not, pm_answer withdraw and go on.`)
+  assert.doesNotMatch(proposal.text, /Your turn ends/)
   const denied: any = await h.hook({ hook_event_name: 'PreToolUse', turn_id: 't2', tool_name: 'exec_command', tool_use_id: 'x', tool_input: { cmd: 'ls' } })
   assert.deepEqual(denied, { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: PROPOSAL_DENIAL } })
   assert.ok(await h.hook({ hook_event_name: 'PreToolUse', turn_id: 't2', tool_name: 'mcp__pm__pm_status', tool_use_id: 'y', tool_input: {} }))
@@ -238,6 +260,15 @@ test('D10: after a pm_end proposal every further tool call in that turn is refus
   const end = await h.text(h.tool('pm_end', { summary: 'search shipped', quote: 'yes, end it' }, 't3'))
   assert.match(end.text, /The plan has ended/)
   assert.equal(h.ctx(await h.hook({ hook_event_name: 'UserPromptSubmit', turn_id: 't4', prompt: 'thanks' })), '[time] 2026-12-07 09:00 UTC (UTC+00:00)')
+})
+
+test('a proposal from a call that names no turn refuses nothing, and does not say it will', async () => {
+  const h = await planned()
+  await h.hook({ hook_event_name: 'UserPromptSubmit', turn_id: 't2', prompt: 'wrap up' })
+  const r = await h.text(callTool({ name: 'pm_end', arguments: { summary: 'search shipped' }, _meta: { sessionId: SID, threadId: SID } }, { dir: h.dir, codexHome: undefined }))
+  assert.equal(r.text, `Proposed ending as Q1. ${PROPOSAL_NO_TURN} If they agree, pm_end with their words as quote; if not, pm_answer withdraw and go on.`)
+  assert.equal((await h.books()).state.proposedTurn, undefined)
+  assert.equal(await h.hook({ hook_event_name: 'PreToolUse', turn_id: 't2', tool_name: 'exec_command', tool_use_id: 'x', tool_input: {} }), undefined)
 })
 
 test('a turn no prompt started (a /goal round) gets its [pm] lines with its first tool result; [time] once a minute', async () => {
@@ -319,4 +350,75 @@ test('a fork\'s first hook gives it the books of where it was cut', async () => 
   const forked = await withSession(h.dir, 'fork-1', async s => s.store.load())
   assert.equal(forked.plan.goal, 'Ship search')
   assert.ok(readFileSync(fileOf(h.dir, 'fork-1'), 'utf8').includes('"snapshot"'))
+})
+
+test('a fork whose source had no books then looks for them once, not on every hook and call', async () => {
+  const dir = fresh()
+  let looked = 0
+  const fork = async () => {
+    looked += 1
+    return { from: 'parent-without-books', cut: T0 }
+  }
+  for (let i = 0; i < 3; i += 1) await withSession(dir, 'fork-2', async s => assert.equal(await s.store.exists(), false), { fork })
+  assert.equal(looked, 1)
+  // A fork's source that could not be told (no rollout yet) is looked for again.
+  let unknown = 0
+  for (let i = 0; i < 2; i += 1) await withSession(dir, 'fork-3', async () => undefined, { fork: async () => void (unknown += 1) })
+  assert.equal(unknown, 2)
+  // Through the hooks: the first one takes the (empty) books of the source and says so in the hook state.
+  const home = fresh()
+  const day = join(home, 'sessions', '2026', '12', '07')
+  mkdirSync(day, { recursive: true })
+  writeFileSync(join(day, 'rollout-x-planless.jsonl'), `${JSON.stringify({ ordinal: 0, timestamp: new Date(T0).toISOString(), payload: { id: 'planless' } })}\n`)
+  const forkRollout = join(day, 'rollout-y-fork-4.jsonl')
+  writeFileSync(forkRollout, `${JSON.stringify({ ordinal: 1, timestamp: new Date(T0 + 20).toISOString(), payload: { id: 'fork-4', forked_from_id: 'planless', forked_from_ordinal_exclusive: 1 } })}\n`)
+  const env: HookEnv = { dir, clock: () => T0 + 30, timeZone: 'UTC', nudgeCalls: 3 }
+  await handle({ session_id: 'fork-4', hook_event_name: 'SessionStart', source: 'fork', transcript_path: forkRollout }, env)
+  assert.equal(await withSession(dir, 'fork-4', async s => s.state.forkTaken), true)
+})
+
+test('the lock holds across processes: appends from several node processes are all kept, none torn', async () => {
+  const { spawn } = await import('node:child_process')
+  const dir = fresh()
+  const procs = 4
+  const each = 40
+  const child = join(import.meta.dirname, 'lock-child.ts')
+  const resolver = join(import.meta.dirname, '..', '..', 'test', 'unit', 'resolve.mjs')
+  const codes = await Promise.all(Array.from({ length: procs }, (_, p) => new Promise<number | null>(done => {
+    const c = spawn(process.execPath, ['--import', resolver, child, dir, 'shared', `p${p}`, String(each)], { stdio: ['ignore', 'ignore', 'inherit'] })
+    c.on('exit', done)
+  })))
+  assert.deepEqual(codes, Array(procs).fill(0))
+  const j = await Journal.open(dir, 'shared', Date.now)
+  assert.deepEqual(j.damaged, [], 'no torn or unreadable line')
+  const texts = ((await j.get('log')) as { text: string }[]).map(l => l.text)
+  const nudges = await withSession(dir, 'shared', async s => s.state.nudges)
+  for (const kept of [texts, nudges]) {
+    assert.equal(kept.length, procs * each)
+    for (let p = 0; p < procs; p += 1) {
+      // Each process's own writes, all of them, in its order.
+      assert.deepEqual(kept.filter(t => t.startsWith(`p${p}-`)), Array.from({ length: each }, (_, i) => `p${p}-${i}`))
+    }
+  }
+  // It compacted on the way (a small limit), and nothing was lost to it.
+  assert.ok(readdirSync(historyOf(dir)).length > 0)
+})
+
+test('breaking a stale lock looks again under a guard: a breaker that comes late leaves the new holder\'s lock', async () => {
+  const { utimesSync } = await import('node:fs')
+  const dir = fresh()
+  const lock = join(dir, 'race.lock')
+  // Two waiters saw the lock stale. The first broke it and holds a new one; the second breaks only now.
+  mkdirSync(lock)
+  await breakStale(lock)
+  assert.ok(readdirSync(dir).includes('race.lock'), 'a fresh lock stays')
+  // While another breaker holds the guard, nothing is broken; a guard left by a crash goes once stale.
+  utimesSync(lock, new Date(T0), new Date(T0))
+  mkdirSync(`${lock}.break`)
+  await breakStale(lock)
+  assert.deepEqual(readdirSync(dir).sort(), ['race.lock', 'race.lock.break'])
+  utimesSync(`${lock}.break`, new Date(T0), new Date(T0))
+  await breakStale(lock)
+  await breakStale(lock)
+  assert.deepEqual(readdirSync(dir), [])
 })

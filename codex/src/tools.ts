@@ -135,6 +135,11 @@ export type ToolContext = {
   onChange?: (project: Project) => unknown
   /** Agent id → node of the workers out, for pm_status. */
   workers?: Record<string, string>
+  /**
+   * What a pm_end proposal's reply says happens to the turn, for a host whose tools cannot end
+   * one (Codex). Without it: "Your turn ends with this call: the human answers."
+   */
+  turnEnd?: string
 }
 
 type Input = Record<string, any>
@@ -270,7 +275,7 @@ export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): P
       if (input.quote === undefined || input.quote === '') {
         const r = proposeEnd(before, summary, now)
         after = r.project
-        reply = `Proposed ending as ${r.question.id}. Your turn ends with this call: the human answers. ` +
+        reply = `Proposed ending as ${r.question.id}. ${ctx.turnEnd ?? 'Your turn ends with this call: the human answers.'} ` +
           'If they agree, pm_end with their words as quote; if not, pm_answer withdraw and go on.'
         log = { kind: 'end-proposal', text: `${r.question.id}: ${summary}` }
         break

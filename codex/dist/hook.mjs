@@ -705,7 +705,7 @@ var runTool = async (name, input2, ctx) => {
       if (input2.quote === void 0 || input2.quote === "") {
         const r = proposeEnd(before, summary, now);
         after = r.project;
-        reply = `Proposed ending as ${r.question.id}. Your turn ends with this call: the human answers. If they agree, pm_end with their words as quote; if not, pm_answer withdraw and go on.`;
+        reply = `Proposed ending as ${r.question.id}. ${ctx.turnEnd ?? "Your turn ends with this call: the human answers."} If they agree, pm_end with their words as quote; if not, pm_answer withdraw and go on.`;
         log = { kind: "end-proposal", text: `${r.question.id}: ${summary}` };
         break;
       }
@@ -1092,7 +1092,7 @@ import { join as join2 } from "node:path";
 import { createInterface } from "node:readline";
 
 // codex/adapter/journal.ts
-import { appendFile, copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, truncate, unlink } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, truncate, unlink, utimes } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 var COMPACT_BYTES = 1024 * 1024;
@@ -1278,7 +1278,24 @@ var Journal = class _Journal {
 };
 var STALE_LOCK_MS = 15e3;
 var LOCK_WAIT_MS = 1e4;
+var TOUCH_MS = STALE_LOCK_MS / 3;
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var ageOf = (path) => stat(path).then((s) => Date.now() - s.mtimeMs, () => 0);
+var breakStale = async (path) => {
+  const guard = `${path}.break`;
+  try {
+    await mkdir(guard);
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    if (await ageOf(guard) > STALE_LOCK_MS) await rmdir(guard).catch(() => void 0);
+    return;
+  }
+  try {
+    if (await ageOf(path) > STALE_LOCK_MS) await rmdir(path).catch(() => void 0);
+  } finally {
+    await rmdir(guard).catch(() => void 0);
+  }
+};
 var withLock = async (path, fn) => {
   const end = Date.now() + LOCK_WAIT_MS;
   for (; ; ) {
@@ -1287,15 +1304,20 @@ var withLock = async (path, fn) => {
       break;
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
-      const age = await stat(path).then((s) => Date.now() - s.mtimeMs, () => 0);
-      if (age > STALE_LOCK_MS) await rmdir(path).catch(() => void 0);
+      if (await ageOf(path) > STALE_LOCK_MS) await breakStale(path);
       else if (Date.now() > end) throw new Error(`pm-runtime: the books are locked (${path}); another process holds them`);
       else await sleep(15 + Math.random() * 20);
     }
   }
+  const touch = setInterval(() => {
+    const now = /* @__PURE__ */ new Date();
+    utimes(path, now, now).catch(() => void 0);
+  }, TOUCH_MS);
+  touch.unref();
   try {
     return await fn();
   } finally {
+    clearInterval(touch);
     await rmdir(path).catch(() => void 0);
   }
 };
@@ -1306,7 +1328,6 @@ var freshState = () => ({
   nudges: [],
   turn: { id: "", work: 0, edits: 0, logged: false, dispatched: false, lined: false },
   lastStampAt: 0,
-  briefNext: false,
   spawns: {},
   reports: {}
 });
@@ -1316,8 +1337,6 @@ var hasBooks = (dir, sessionId) => existsSync2(fileOf(dir, sessionId));
 var withSession = async (dir, sessionId, fn, options = {}) => {
   await mkdir2(dir, { recursive: true });
   return withLock(lockOf(dir, sessionId), async () => {
-    const fork = !hasBooks(dir, sessionId) && options.fork ? await options.fork().catch(() => void 0) : void 0;
-    const journal = await Journal.open(dir, sessionId, options.clock ?? Date.now, fork, options.journal);
     const path = stateOf(dir, sessionId);
     const raw = existsSync2(path) ? await readFile2(path, "utf8").catch(() => "") : "";
     let state2 = freshState();
@@ -1325,6 +1344,9 @@ var withSession = async (dir, sessionId, fn, options = {}) => {
       if (raw) state2 = { ...state2, ...JSON.parse(raw) };
     } catch {
     }
+    const fork = !hasBooks(dir, sessionId) && !state2.forkTaken && options.fork ? await options.fork().catch(() => void 0) : void 0;
+    const journal = await Journal.open(dir, sessionId, options.clock ?? Date.now, fork, options.journal);
+    if (fork) state2.forkTaken = true;
     const result = await fn({ id: sessionId, dir, journal, store: new Store(journal), state: state2 });
     const text2 = JSON.stringify(state2);
     if (text2 !== raw) {
@@ -1464,7 +1486,6 @@ var sessionStart = (input2, env) => open3(input2, env, async (s) => {
   if (plan && source === "compact") parts.push(await afterCompaction(s.store));
   else if (plan && source !== "fork") parts.push(renderBrief(await s.store.load(), (await s.store.runtime()).dispatches));
   if (source === "fork" && s.journal.forkedFrom) parts.push(s.journal.lost ? `[pm] This session is a fork; ${s.journal.lost}.` : plan ? FORK_LINE : void 0);
-  s.state.briefNext = false;
   return context("SessionStart", parts);
 });
 var userPrompt = (input2, env) => open3(input2, env, async (s) => {
@@ -1476,8 +1497,7 @@ var userPrompt = (input2, env) => open3(input2, env, async (s) => {
     rememberEarly(s.state, text2, iso(env));
     return context("UserPromptSubmit", [time]);
   }
-  const block = await promptContext(s.store, s.state, { text: text2, now: iso(env), fresh: s.state.briefNext });
-  s.state.briefNext = false;
+  const block = await promptContext(s.store, s.state, { text: text2, now: iso(env), fresh: false });
   return context("UserPromptSubmit", [time, block]);
 });
 var preToolUse = (input2, env) => open3(input2, env, async (s) => {
@@ -1534,16 +1554,24 @@ var postToolUse = (input2, env) => open3(input2, env, async (s) => {
   if (env.clock() - s.state.lastStampAt >= STAMP_EVERY_MS) parts.push(stamp(s.state, env));
   return context("PostToolUse", parts);
 });
+var REPORTS_KEPT = 10;
+var REPORT_WAIT_MS = 10 * 6e4;
+var keepReport = (state2, agentId, text2, now) => {
+  const kept = Object.entries(state2.reports).filter(([, r]) => now - (r.at ?? 0) < REPORT_WAIT_MS);
+  state2.reports = Object.fromEntries([...kept, [agentId, { text: text2, at: now }]].slice(-REPORTS_KEPT));
+};
 var subagentStop = (input2, env) => open3(input2, env, async (s) => {
   const agentId = input2.agent_id;
   if (!agentId || !await s.store.exists()) return void 0;
   const text2 = (input2.last_assistant_message ?? "").trim();
   const rt = await s.store.runtime();
-  if (!rt.dispatches[agentId]) {
-    if (Object.keys(s.state.spawns).length) s.state.reports[agentId] = { text: text2 };
+  if (!rt.dispatches[agentId] && rt.served[agentId]) {
+    await recordDispatch(s.store, { agentId, kind: rt.kinds[agentId] ?? "worker", description: "ran again" }, iso(env));
+  } else if (!rt.dispatches[agentId]) {
+    if (Object.keys(s.state.spawns).length) keepReport(s.state, agentId, text2, env.clock());
     return void 0;
   }
-  const kind = rt.kinds[agentId] ?? "worker";
+  const kind = (await s.store.runtime()).kinds[agentId] ?? "worker";
   const nudge = await recordReport(s.store, { agentId, kind, status: text2 ? "completed" : "ended without a report", text: text2 }, { now: iso(env) });
   if (nudge) s.state.nudges.push(nudge);
   return void 0;

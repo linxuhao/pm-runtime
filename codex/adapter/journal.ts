@@ -14,7 +14,7 @@
 // one snapshot line; the file it replaces is kept in history/ (the newest few), so a fork whose
 // cut lies before the snapshot can still be served.
 
-import { appendFile, copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, truncate, unlink } from 'node:fs/promises'
+import { appendFile, copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, truncate, unlink, utimes } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -245,15 +245,42 @@ export class Journal implements Backend {
 
 // ---- the session's lock ----------------------------------------------------------------
 
-/** A lock older than this is a crashed holder's: it is broken. */
+/** A lock older than this is a crashed holder's: it is broken. A live holder touches it more often. */
 export const STALE_LOCK_MS = 15_000
 const LOCK_WAIT_MS = 10_000
+const TOUCH_MS = STALE_LOCK_MS / 3
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
+/** How long ago a path was last touched; 0 when it is gone. */
+const ageOf = (path: string): Promise<number> => stat(path).then(s => Date.now() - s.mtimeMs, () => 0)
+
+/**
+ * Removes a stale lock, one breaker at a time: under a second lock (path.break), the lock is
+ * looked at again before it goes, so a breaker that came second finds the first one's new,
+ * fresh lock and leaves it. The guard is held for a moment only; one older than a stale lock
+ * is a breaker's that crashed.
+ */
+export const breakStale = async (path: string): Promise<void> => {
+  const guard = `${path}.break`
+  try {
+    await mkdir(guard)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    if ((await ageOf(guard)) > STALE_LOCK_MS) await rmdir(guard).catch(() => undefined)
+    return
+  }
+  try {
+    if ((await ageOf(path)) > STALE_LOCK_MS) await rmdir(path).catch(() => undefined)
+  } finally {
+    await rmdir(guard).catch(() => undefined)
+  }
+}
+
 /**
  * Runs fn holding the lock at path (a directory: mkdir is atomic). The MCP server and each
- * hook process take it around every read-modify-write of one session's files.
+ * hook process take it around every read-modify-write of one session's files. While fn runs,
+ * the lock is touched, so a slow holder's lock never looks stale.
  */
 export const withLock = async <T>(path: string, fn: () => Promise<T>): Promise<T> => {
   const end = Date.now() + LOCK_WAIT_MS
@@ -263,15 +290,20 @@ export const withLock = async <T>(path: string, fn: () => Promise<T>): Promise<T
       break
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      const age = await stat(path).then(s => Date.now() - s.mtimeMs, () => 0)
-      if (age > STALE_LOCK_MS) await rmdir(path).catch(() => undefined)
+      if ((await ageOf(path)) > STALE_LOCK_MS) await breakStale(path)
       else if (Date.now() > end) throw new Error(`pm-runtime: the books are locked (${path}); another process holds them`)
       else await sleep(15 + Math.random() * 20)
     }
   }
+  const touch = setInterval(() => {
+    const now = new Date()
+    utimes(path, now, now).catch(() => undefined)
+  }, TOUCH_MS)
+  touch.unref()
   try {
     return await fn()
   } finally {
+    clearInterval(touch)
     await rmdir(path).catch(() => undefined)
   }
 }

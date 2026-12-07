@@ -365,7 +365,7 @@ var Store = class {
 };
 
 // codex/adapter/journal.ts
-import { appendFile, copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, truncate, unlink } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, truncate, unlink, utimes } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 var COMPACT_BYTES = 1024 * 1024;
@@ -551,7 +551,24 @@ var Journal = class _Journal {
 };
 var STALE_LOCK_MS = 15e3;
 var LOCK_WAIT_MS = 1e4;
+var TOUCH_MS = STALE_LOCK_MS / 3;
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var ageOf = (path) => stat(path).then((s) => Date.now() - s.mtimeMs, () => 0);
+var breakStale = async (path) => {
+  const guard = `${path}.break`;
+  try {
+    await mkdir(guard);
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    if (await ageOf(guard) > STALE_LOCK_MS) await rmdir(guard).catch(() => void 0);
+    return;
+  }
+  try {
+    if (await ageOf(path) > STALE_LOCK_MS) await rmdir(path).catch(() => void 0);
+  } finally {
+    await rmdir(guard).catch(() => void 0);
+  }
+};
 var withLock = async (path, fn) => {
   const end = Date.now() + LOCK_WAIT_MS;
   for (; ; ) {
@@ -560,15 +577,20 @@ var withLock = async (path, fn) => {
       break;
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
-      const age = await stat(path).then((s) => Date.now() - s.mtimeMs, () => 0);
-      if (age > STALE_LOCK_MS) await rmdir(path).catch(() => void 0);
+      if (await ageOf(path) > STALE_LOCK_MS) await breakStale(path);
       else if (Date.now() > end) throw new Error(`pm-runtime: the books are locked (${path}); another process holds them`);
       else await sleep(15 + Math.random() * 20);
     }
   }
+  const touch = setInterval(() => {
+    const now = /* @__PURE__ */ new Date();
+    utimes(path, now, now).catch(() => void 0);
+  }, TOUCH_MS);
+  touch.unref();
   try {
     return await fn();
   } finally {
+    clearInterval(touch);
     await rmdir(path).catch(() => void 0);
   }
 };
@@ -579,7 +601,6 @@ var freshState = () => ({
   nudges: [],
   turn: { id: "", work: 0, edits: 0, logged: false, dispatched: false, lined: false },
   lastStampAt: 0,
-  briefNext: false,
   spawns: {},
   reports: {}
 });
@@ -589,8 +610,6 @@ var hasBooks = (dir, sessionId) => existsSync2(fileOf(dir, sessionId));
 var withSession = async (dir, sessionId, fn, options = {}) => {
   await mkdir2(dir, { recursive: true });
   return withLock(lockOf(dir, sessionId), async () => {
-    const fork = !hasBooks(dir, sessionId) && options.fork ? await options.fork().catch(() => void 0) : void 0;
-    const journal = await Journal.open(dir, sessionId, options.clock ?? Date.now, fork, options.journal);
     const path = stateOf(dir, sessionId);
     const raw = existsSync2(path) ? await readFile2(path, "utf8").catch(() => "") : "";
     let state2 = freshState();
@@ -598,6 +617,9 @@ var withSession = async (dir, sessionId, fn, options = {}) => {
       if (raw) state2 = { ...state2, ...JSON.parse(raw) };
     } catch {
     }
+    const fork = !hasBooks(dir, sessionId) && !state2.forkTaken && options.fork ? await options.fork().catch(() => void 0) : void 0;
+    const journal = await Journal.open(dir, sessionId, options.clock ?? Date.now, fork, options.journal);
+    if (fork) state2.forkTaken = true;
     const result2 = await fn({ id: sessionId, dir, journal, store: new Store(journal), state: state2 });
     const text2 = JSON.stringify(state2);
     if (text2 !== raw) {
@@ -969,7 +991,7 @@ var runTool = async (name, input, ctx) => {
       if (input.quote === void 0 || input.quote === "") {
         const r = proposeEnd(before, summary, now);
         after = r.project;
-        reply = `Proposed ending as ${r.question.id}. Your turn ends with this call: the human answers. If they agree, pm_end with their words as quote; if not, pm_answer withdraw and go on.`;
+        reply = `Proposed ending as ${r.question.id}. ${ctx.turnEnd ?? "Your turn ends with this call: the human answers."} If they agree, pm_end with their words as quote; if not, pm_answer withdraw and go on.`;
         log = { kind: "end-proposal", text: `${r.question.id}: ${summary}` };
         break;
       }
@@ -1157,7 +1179,8 @@ var CODEX_TERMS = {
 };
 var METHOD = reflow(methodText(CODEX_TERMS));
 var REFUSAL = "the pm_* tools belong to the PM session; put what you found, and any proposal, in your report";
-var PROPOSAL_NOTE = "Codex cannot end the turn from a tool: every further tool call in this turn is refused (completing a /goal excepted). Finish your reply to the human now and wait for their answer.";
+var PROPOSAL_TURN_END = "Codex cannot end the turn from a tool, so every further tool call in this turn is refused (completing a /goal excepted): finish your reply to the human now; they answer next.";
+var PROPOSAL_NO_TURN = "Codex cannot end the turn from a tool: finish your reply to the human now; they answer next.";
 var EDIT_TOOLS = /* @__PURE__ */ new Set(["apply_patch"]);
 var WORK_TOOLS = /* @__PURE__ */ new Set([...EDIT_TOOLS, "shell", "local_shell", "exec_command", "write_stdin"]);
 
@@ -1200,22 +1223,20 @@ var callTool = async (params, deps) => {
     const header = rollout ? await rolloutHeader(rollout) : void 0;
     return header?.forkedFrom && header.ordinal !== void 0 ? forkSourceOf(deps.codexHome, header.forkedFrom, header.ordinal) : void 0;
   };
+  const turnId = typeof turn.turn_id === "string" ? turn.turn_id : void 0;
   try {
     const text2 = await withSession(deps.dir, sessionId, async (s) => {
       let out = await runPmTool(name, input, {
         store: s.store,
         now: new Date(clock()).toISOString(),
         workers: name === "pm_status" ? (await s.store.runtime()).dispatches : void 0,
-        pending: s.state
+        pending: s.state,
+        turnEnd: turnId ? PROPOSAL_TURN_END : PROPOSAL_NO_TURN
       });
       if (name === "pm_init") out = `${out}
 
 ${METHOD}`;
-      if (name === "pm_end" && !input.quote) {
-        if (typeof turn.turn_id === "string") s.state.proposedTurn = turn.turn_id;
-        out = `${out}
-${PROPOSAL_NOTE}`;
-      }
+      if (name === "pm_end" && !input.quote && turnId) s.state.proposedTurn = turnId;
       if (name === "pm_status" && !s.state.hookAt) {
         out += "\n\n[pm] No pm-runtime hook has run in this session, so there are no [pm] lines and no quotes to check: the human has to trust the plugin's hooks (/hooks in the Codex TUI, then trust them).";
       }

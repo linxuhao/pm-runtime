@@ -29,10 +29,15 @@ export const METHOD = reflow(methodText(CODEX_TERMS))
 
 export const REFUSAL = 'the pm_* tools belong to the PM session; put what you found, and any proposal, in your report'
 
-/** What a pm_end proposal's result adds in Codex, where a tool cannot end the turn. */
-export const PROPOSAL_NOTE =
-  'Codex cannot end the turn from a tool: every further tool call in this turn is refused (completing a /goal ' +
-  'excepted). Finish your reply to the human now and wait for their answer.'
+/**
+ * What a pm_end proposal's reply says of the turn, in place of the core's "Your turn ends with this
+ * call": a tool cannot end a Codex turn. With the call's turn known, PreToolUse refuses every
+ * further call in it (D10); without, nothing does.
+ */
+export const PROPOSAL_TURN_END =
+  'Codex cannot end the turn from a tool, so every further tool call in this turn is refused (completing a /goal ' +
+  'excepted): finish your reply to the human now; they answer next.'
+export const PROPOSAL_NO_TURN = 'Codex cannot end the turn from a tool: finish your reply to the human now; they answer next.'
 
 /** The refusal PreToolUse gives after a proposal (D10). */
 export const PROPOSAL_DENIAL =

@@ -396,6 +396,8 @@ test('ending needs a standing proposal, and words the human typed after it', asy
   // An answer through /pm answer is passed on, and can then be quoted.
   const r = await pm($, 'answer Q1 yes, wrap it up')
   expect(r.context?.[0]).toContain('answered the ending proposal Q1')
+  // pm_answer does not settle the proposal: it points to pm_end, which still ends it after.
+  expect((await call($, 'pm_answer', { id: 'Q1', answer: 'agreed', quote: 'yes, wrap it up' })).deny).toContain('pm_end with the human\'s words as quote')
   expect((await call($, 'pm_end', { summary: 'done', quote: 'yes, wrap it up' })).result).toContain('The plan has ended')
 })
 

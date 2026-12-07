@@ -202,6 +202,14 @@ export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): P
     }
     case 'pm_answer': {
       const withdraw = input.withdraw === true
+      // An answer does not end the plan, and a settled proposal would leave pm_end nothing to end.
+      const asked = before.questions.find(q => q.id === String(input.id))
+      if (asked?.end && !withdraw) {
+        throw new PmError(
+          `${asked.id} is the proposal to end the plan; an answer does not settle it. If the human agreed, ` +
+            `pm_end with the human's words as quote ends the plan; if they want to go on, pm_answer ${asked.id} withdraw: true.`,
+        )
+      }
       if (!withdraw) await needQuote(store, input.quote)
       after = { ...before, questions: answerQuestion(before.questions, String(input.id), input.answer, now, withdraw) }
       reply = withdraw ? `Withdrew ${input.id}.` : `Recorded the answer to ${input.id}. If it decides something, pm_decide it too.`
@@ -253,9 +261,10 @@ export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): P
         log = { kind: 'end-proposal', text: `${r.question.id}: ${summary}` }
         break
       }
-      // Ending is final for these books: it answers a standing proposal, in words typed after it.
-      const proposal = before.questions.find(q => q.end && q.status === 'open')
-      if (!proposal) throw new PmError('propose first: pm_end without quote, in a reply that tells the human; end it when they answer')
+      // Ending is final for these books: it answers the latest proposal, in words typed after it.
+      // A proposal already answered still counts (books from before pm_answer refused it); a withdrawn one does not.
+      const proposal = before.questions.findLast(q => q.end)
+      if (!proposal || proposal.status === 'withdrawn') throw new PmError('propose first: pm_end without quote, in a reply that tells the human; end it when they answer')
       const quote = await needQuote(store, input.quote, proposal.asked_at)
       after = endPlan(before, summary, now, quote)
       reply = 'The plan has ended; the [pm] lines stop. Tell the human in one line. pm_init starts a new plan ' +

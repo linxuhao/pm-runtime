@@ -303,6 +303,47 @@ test('/pm end ends the plan for the human and tells the adapter there is no plan
   assert.match((await store.readLog(1))[0]!.text, /^shipped it \(\/pm end\)$/)
 })
 
+// ---- ending and done -----------------------------------------------------------------------
+
+test('pm_answer does not settle an ending proposal: it says to pm_end with the human\'s words, or withdraw', async () => {
+  const store = await planned()
+  const ctx = { store, now: NOW }
+  await runTool('pm_end', { summary: 'API shipped' }, ctx)
+  await store.rememberPrompt('yes, close the plan', '2026-12-07T10:01:00Z')
+  await assert.rejects(runTool('pm_answer', { id: 'Q1', answer: 'agreed', quote: 'yes, close the plan' }, ctx),
+    (e: unknown) => e instanceof PmError && /Q1 is the proposal to end the plan/.test(e.message) && /pm_end with the human's words as quote/.test(e.message) && /withdraw/.test(e.message))
+  assert.equal((await store.load()).questions[0]!.status, 'open')
+  assert.match(await runTool('pm_end', { summary: 'API shipped', quote: 'yes, close the plan' }, { store, now: '2026-12-07T10:02:00Z' }), /^The plan has ended/)
+  // Withdrawing it still works, for a human who wants to go on.
+  const other = await planned()
+  await runTool('pm_end', { summary: 'API shipped' }, { store: other, now: NOW })
+  assert.equal(await runTool('pm_answer', { id: 'Q1', withdraw: true }, { store: other, now: NOW }), 'Withdrew Q1.')
+})
+
+test('pm_end with a quote ends on the latest proposal even once it was answered, with words typed after it', async () => {
+  const store = await planned()
+  const ctx = { store, now: '2026-12-07T10:05:00Z' }
+  await store.rememberPrompt('we are finished here, thanks', '2026-12-07T09:59:00Z')
+  await assert.rejects(runTool('pm_end', { summary: 'done', quote: 'we are finished here' }, ctx), /propose first/)
+  await runTool('pm_end', { summary: 'API shipped' }, { store, now: NOW })
+  // Books an earlier version left: the model answered the proposal with pm_answer, which settled it.
+  const p = await store.load()
+  await store.save(p, { ...p, questions: p.questions.map(q => ({ ...q, status: 'answered' as const, answer: 'agreed', answered_at: NOW })) })
+  // Words from before the proposal still do not end it.
+  await assert.rejects(runTool('pm_end', { summary: 'done', quote: 'we are finished here' }, ctx), /quote not found/)
+  await store.rememberPrompt('ok, close the plan now', '2026-12-07T10:03:00Z')
+  assert.match(await runTool('pm_end', { summary: 'API shipped', quote: 'close the plan now' }, ctx), /^The plan has ended/)
+  assert.equal(await store.exists(), false)
+})
+
+test('pm_end with a quote after a withdrawn proposal asks for a new one', async () => {
+  const store = await planned()
+  await runTool('pm_end', { summary: 'API shipped' }, { store, now: NOW })
+  await runTool('pm_answer', { id: 'Q1', withdraw: true }, { store, now: NOW })
+  await store.rememberPrompt('ok, now we can close the plan', '2026-12-07T10:03:00Z')
+  await assert.rejects(runTool('pm_end', { summary: 'done', quote: 'now we can close the plan' }, { store, now: '2026-12-07T10:04:00Z' }), /propose first/)
+})
+
 // ---- what an adapter holds between hooks ------------------------------------------------
 
 test('prompts before pm_init are kept in memory, the newest few, and pm_init stores them so the goal can be quoted', async () => {

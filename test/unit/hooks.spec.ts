@@ -444,7 +444,10 @@ test('pm_done pops the node when it is on top of the focus stack, and says where
   await runTool('pm_focus', { op: 'push', node: 'n2' }, ctx)
   assert.equal(await runTool('pm_done', { node: 'n2', evidence: 'docs merged' }, ctx), 'n2 is done. Popped it; back to: API.')
   assert.deepEqual((await store.load()).focus.map(f => f.node), ['n1'])
-  assert.equal(await runTool('pm_done', { node: 'n1', evidence: 'tests pass' }, ctx), 'n1 is done. Popped it; the focus stack is empty: ask the human what is next.')
+  // The last open node: the reply says the ending rule, where it applies.
+  assert.equal(await runTool('pm_done', { node: 'n1', evidence: 'tests pass' }, ctx), 'n1 is done. Popped it; the focus stack is empty: ' +
+    'ask the human what is next. No node is open now: if the plan\'s goal is met, propose ending (pm_end) in this reply; if a /goal ' +
+    'is met with it, complete the goal in the same step, after the pm_end call.')
   assert.deepEqual((await store.load()).focus, [])
   // A node below the top stays where it is.
   await runTool('pm_plan', { ops: [{ op: 'add', title: 'bench' }, { op: 'add', title: 'tune' }] }, ctx)

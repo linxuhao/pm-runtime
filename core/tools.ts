@@ -4,7 +4,7 @@
 
 import {
   addDecision, addQuestion, answerQuestion, appendNote, applyFocus, applyPlanOps, archiveSettled, emptyProject,
-  endPlan, markDone, nodeById, noteSection, PmError, proposeEnd, removeNote, type FocusOp, type PlanOp, type Project,
+  endPlan, markDone, nodeById, openNodes, noteSection, PmError, proposeEnd, removeNote, type FocusOp, type PlanOp, type Project,
 } from './model'
 import { findQuote, MIN_QUOTE, SHORT_QUOTE_RECENT } from './quote'
 import { BRIEF_TEMP_LINES, focusPath, renderBrief } from './render'
@@ -242,12 +242,18 @@ export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): P
     case 'pm_done': {
       const plan = markDone(before.plan, String(input.node), String(input.evidence ?? ''), now)
       after = { ...before, plan }
+      // The last open node is where the plan's goal is usually met: the ending rule is said there (D7).
+      const last = openNodes(plan).length === 0
       let popped = ''
       if (after.focus.at(-1)?.node === input.node) {
         after = applyFocus(after, { op: 'pop' }, now).project
         popped = after.focus.length ? ` Popped it; back to: ${focusPath(after)}.` : ' Popped it; the focus stack is empty: ask the human what is next.'
       }
       reply = `${input.node} is done.${popped}`
+      if (last) {
+        reply += ' No node is open now: if the plan\'s goal is met, propose ending (pm_end) in this reply; if a /goal is ' +
+          'met with it, complete the goal in the same step, after the pm_end call.'
+      }
       log = { kind: 'done', text: `${input.node}: ${input.evidence}`, node: input.node }
       break
     }

@@ -21,6 +21,8 @@ pm-runtime now runs on three hosts from one repository.
 - **Quoting a `/goal`.** The objective you type after `/goal` counts as your words, so a
   decision can quote it (Claude Code and DSH; Codex does not show it to plugins).
 - **Temporary instructions.** "Don't … yet" and the like are kept as notes, not as decisions.
+- **Workers see your time zone.** A worker's or reviewer's `<pm-context>` carries the time in
+  the PM's zone and how to read the clock in it, so their reports use the same times as you.
 
 The Claude Code plugin goes from 0.4.4 to 0.5.0; the DSH and Codex plugins start at 0.5.0.
 

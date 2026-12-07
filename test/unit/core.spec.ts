@@ -113,7 +113,7 @@ test('tools: init, plan, focus, decide with a real quote, refuse an invented one
   assert.match(await runTool('pm_decide', { text: 'SQLite, not Postgres', quote: 'use SQLite, not Postgres' }, ctx), /D1/)
   await assert.rejects(runTool('pm_decide', { text: 'use Redis', quote: 'use Redis' }, ctx), /quote not found/)
   await assert.rejects(runTool('pm_done', { node: 'n1', evidence: ' ' }, ctx), /evidence/)
-  assert.match(await runTool('pm_done', { node: 'n1', evidence: 'bench 41ms' }, ctx), /still on top/)
+  assert.match(await runTool('pm_done', { node: 'n1', evidence: 'bench 41ms' }, ctx), /Popped it; the focus stack is empty/)
   assert.equal((backend.kept.get('decisions') as unknown[]).length, 1)
   const status = await runTool('pm_status', {}, ctx)
   assert.match(status, /\[x\] n1 Search API/)

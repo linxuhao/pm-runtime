@@ -103,7 +103,7 @@ export const SPECS: Spec[] = [
     name: 'pm_done',
     description:
       'Mark a node done. evidence: what shows it is done (a command and its result, a commit, a reviewer\'s ' +
-      'verdict, the human\'s acceptance). Pop it from the focus stack too if it is on top.',
+      'verdict, the human\'s acceptance). Pops it from the focus stack when it is on top.',
     inputSchema: obj({ node: str, evidence: str }, ['node', 'evidence']),
   },
   {
@@ -240,8 +240,12 @@ export const runTool = async (name: ToolName, input: Input, ctx: ToolContext): P
     case 'pm_done': {
       const plan = markDone(before.plan, String(input.node), String(input.evidence ?? ''), now)
       after = { ...before, plan }
-      const onTop = after.focus.at(-1)?.node === input.node
-      reply = `${input.node} is done.${onTop ? ' It is still on top of the focus stack: pm_focus pop.' : ''}`
+      let popped = ''
+      if (after.focus.at(-1)?.node === input.node) {
+        after = applyFocus(after, { op: 'pop' }, now).project
+        popped = after.focus.length ? ` Popped it; back to: ${focusPath(after)}.` : ' Popped it; the focus stack is empty: ask the human what is next.'
+      }
+      reply = `${input.node} is done.${popped}`
       log = { kind: 'done', text: `${input.node}: ${input.evidence}`, node: input.node }
       break
     }

@@ -344,6 +344,23 @@ test('pm_end with a quote after a withdrawn proposal asks for a new one', async 
   await assert.rejects(runTool('pm_end', { summary: 'done', quote: 'now we can close the plan' }, { store, now: '2026-12-07T10:04:00Z' }), /propose first/)
 })
 
+test('pm_done pops the node when it is on top of the focus stack, and says where focus is back to', async () => {
+  const store = await planned()
+  const ctx = { store, now: NOW }
+  await runTool('pm_focus', { op: 'push', node: 'n2' }, ctx)
+  assert.equal(await runTool('pm_done', { node: 'n2', evidence: 'docs merged' }, ctx), 'n2 is done. Popped it; back to: API.')
+  assert.deepEqual((await store.load()).focus.map(f => f.node), ['n1'])
+  assert.equal(await runTool('pm_done', { node: 'n1', evidence: 'tests pass' }, ctx), 'n1 is done. Popped it; the focus stack is empty: ask the human what is next.')
+  assert.deepEqual((await store.load()).focus, [])
+  // A node below the top stays where it is.
+  await runTool('pm_plan', { ops: [{ op: 'add', title: 'bench' }, { op: 'add', title: 'tune' }] }, ctx)
+  await runTool('pm_focus', { op: 'push', node: 'n3' }, ctx)
+  await runTool('pm_focus', { op: 'push', node: 'n4' }, ctx)
+  assert.equal(await runTool('pm_done', { node: 'n3', evidence: 'bench 41ms' }, ctx), 'n3 is done.')
+  assert.deepEqual((await store.load()).focus.map(f => f.node), ['n3', 'n4'])
+  assert.match(SPECS.find(s => s.name === 'pm_done')!.description, /Pops it from the focus stack when it is on top\.$/)
+})
+
 // ---- what an adapter holds between hooks ------------------------------------------------
 
 test('prompts before pm_init are kept in memory, the newest few, and pm_init stores them so the goal can be quoted', async () => {

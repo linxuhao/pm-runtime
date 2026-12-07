@@ -181,6 +181,12 @@ async function registerTools($: any) {
 
 /** Serves this mod's own pm_* tools. Each is registered by name in this file, and its
  * tool.run hook names it literally, so it answers no other tool's call. */
+/** A pm_* tool offered to a subagent: the books are the PM's. */
+function isPmOfferToAgent(offer: any): boolean {
+  const name = String(offer.tool ?? offer.name ?? '')
+  return Boolean(offer.agentId) && name.startsWith('mcp__pm-runtime__')
+}
+
 async function runPm($: any, call: any, name: ToolName) {
   // The books are the PM's. A subagent is not offered these tools; this refuses one that calls anyway.
   if (call.agentId) {
@@ -341,9 +347,7 @@ export const register: Register = (on, options) => {
 
   // Workers report in prose; the PM keeps the books.
   on('tool.offer', async ($, e, next) => {
-    const ev = e as { agentId?: string; tool?: string; name?: string }
-    const name = ev.tool ?? ev.name ?? ''
-    if (ev.agentId && name.startsWith('mcp__pm-runtime__')) return { isOffered: false }
+    if (isPmOfferToAgent(e)) return { isOffered: false }
     return next(e)
   })
 

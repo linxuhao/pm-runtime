@@ -1,0 +1,6 @@
+# The bundle layer (package.json's dsh.bundle): pm-runtime after the profile's own plugins.
+# Its options (timestamps, timezone, dispatch_nudge_calls, stateDir) go in a config: block of
+# this row in the profile's cordis.patch.yml.
+- insert:
+    - id: pm-runtime
+      name: pm-runtime-dsh

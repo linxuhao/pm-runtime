@@ -1,0 +1,37 @@
+{
+  "name": "pm-runtime-dsh",
+  "version": "0.1.0",
+  "description": "pm-runtime on DSH: a plan tree, a focus stack, the human's decisions, dispatch to subagents and the time on every message, for long human-led sessions.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/linxuhao/pm-runtime.git",
+    "directory": "dsh"
+  },
+  "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "project-management"],
+  "type": "module",
+  "main": "./dist/index.mjs",
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": ["dist/index.mjs", "cordis.patch.yml", "README.md", "LICENSE"],
+  "engines": {
+    "node": ">=24",
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "prepack": "node build.mjs",
+    "test": "node build.mjs && node --import ../test/unit/resolve.mjs --test 'test/*.spec.ts' && node --test test/e2e.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1"
+  }
+}

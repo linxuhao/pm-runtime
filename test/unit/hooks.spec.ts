@@ -7,7 +7,7 @@ import {
   afterCompaction, calledNode, countCompaction, countCompactionBrief, countTurn, dispatchNode, EARLY_PROMPTS, freshPending, promptContext, recordDispatch, recordReport, rememberEarly,
   runCommand, runPmTool, turnNudges, workerCompactionContext,
 } from '../../core/hooks'
-import { CLAUDE_TERMS, methodText, type HostTerms } from '../../core/method'
+import { CLAUDE_TERMS, methodText, reflow, type HostTerms } from '../../core/method'
 import { PmError, type Project } from '../../core/model'
 import { Store, type Backend, type Key } from '../../core/store'
 import { INIT_SPEC, runTool, SPECS } from '../../core/tools'
@@ -104,6 +104,12 @@ test('another host\'s method carries its own words and none of Claude\'s', () =>
   }
   assert.match(text, /goes to a subagent: the subagent tool, naming the node\. Keep/)
   assert.match(text, /with a reviewer subagent for anything non-trivial/)
+})
+
+test('reflow fills each paragraph and bullet to the width, keeps a quoted phrase whole, and leaves headings and blank lines', () => {
+  const text = '# Title\n\nOne two\nthree.\nLabel:\n- alpha beta\n  "node: <id>". gamma\n- delta'
+  assert.equal(reflow(text, 14), '# Title\n\nOne two three.\nLabel:\n- alpha beta\n  "node: <id>".\n  gamma\n- delta')
+  assert.equal(reflow(text, 100), '# Title\n\nOne two three.\nLabel:\n- alpha beta "node: <id>". gamma\n- delta')
 })
 
 // ---- schemas ----------------------------------------------------------------------------

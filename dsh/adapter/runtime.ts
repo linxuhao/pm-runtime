@@ -10,7 +10,7 @@ import {
   calledNode, compactionBrief, countCompaction, countCompactionBrief, countTurn, dispatchNode, freshPending, promptContext, recordDispatch,
   recordReport, rememberEarly, runCommand, runPmTool, turnNudges, workerCompactionContext, type Pending, type TurnCounts,
 } from '../src/hooks'
-import { methodText, TIME_RULE } from '../src/method'
+import { methodText, reflow, TIME_RULE } from '../src/method'
 import { PmError } from '../src/model'
 import { renderPmContext } from '../src/render'
 import { Store } from '../src/store'
@@ -19,8 +19,8 @@ import { INIT_SPEC, SPECS, type ToolName } from '../src/tools'
 import { forkSource, Journal, pointerOf, type JournalOptions, type Pointer } from './journal'
 import { childRole, DSH_TERMS, EDIT_TOOLS, REVIEWER_TEXT, SUBAGENT_TOOLS, WORK_TOOLS, WORKER_TEXT } from './terms'
 
-/** The method in DSH's words: the same text on every request once a plan exists. */
-export const METHOD = methodText(DSH_TERMS)
+/** The method in DSH's words, rewrapped around them: the same text on every request once a plan exists. */
+export const METHOD = reflow(methodText(DSH_TERMS))
 /** The source kind of every message this plugin adds. */
 export const SOURCE_KIND = 'pm-runtime'
 export const REFUSAL = 'the pm_* tools belong to the PM session; put what you found, and any proposal, in your report'

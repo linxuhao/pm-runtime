@@ -95,3 +95,46 @@ The human's messages carry a [time] line: the current time in their timezone. A 
 carries a newer one when a minute or more has passed. Begin each reply to the human with the
 latest [time] as written (date, time and zone). Never estimate or invent a time; when you need
 one and have none, read the clock with a command.`
+
+/**
+ * The method rewrapped for a host whose words are not Claude Code's, which the line breaks in
+ * methodText were set for: each paragraph, and each bullet ("- ", continued on lines indented
+ * two spaces), filled to width columns. A quoted phrase stays on one line; headings, labels
+ * ("Focus:") and blank lines stay as they are.
+ */
+export const reflow = (text: string, width = 100): string => {
+  const out: string[] = []
+  let block: { lead: string; words: string[] } | undefined
+  const words = (s: string) => s.match(/"[^"]*"\S*|\S+/g) ?? []
+  const flush = () => {
+    if (!block) return
+    const indent = ' '.repeat(block.lead.length)
+    let line = ''
+    for (const w of block.words) {
+      if (line && line.length + 1 + w.length > width) {
+        out.push(line)
+        line = indent + w
+      } else {
+        line = line ? `${line} ${w}` : block.lead + w
+      }
+    }
+    out.push(line)
+    block = undefined
+  }
+  for (const raw of text.split('\n')) {
+    if (!raw.trim() || raw.startsWith('#') || /^\w+:$/.test(raw)) {
+      flush()
+      out.push(raw)
+    } else if (raw.startsWith('- ')) {
+      flush()
+      block = { lead: '- ', words: words(raw.slice(2)) }
+    } else if (block && (block.lead === '' || raw.startsWith(' '))) {
+      block.words.push(...words(raw))
+    } else {
+      flush()
+      block = { lead: '', words: words(raw) }
+    }
+  }
+  flush()
+  return out.join('\n')
+}

@@ -11,6 +11,7 @@ import { createRequire } from 'node:module'
 import { forkSource, Journal, fileOf, historyOf } from '../adapter/journal'
 import { FORK_LINE, METHOD, PmRuntime, REFUSAL, SOURCE_KIND, type DshAgent, type DshEvent, type DshMessage, type DshSession, type GoalView } from '../adapter/runtime'
 import { childRole, DSH_TERMS, REVIEWER_TEXT, WORKER_TEXT } from '../adapter/terms'
+import { methodText } from '../src/method'
 import { INIT_SPEC, SPECS } from '../src/tools'
 
 const T0 = Date.UTC(2026, 11, 7, 9, 0)
@@ -533,12 +534,29 @@ test('the DSH method names DSH\'s tools and none of Claude Code\'s', () => {
   for (const word of ['Agent tool', 'subagent_type', 'pm-runtime:worker', 'pm-runtime:reviewer', 'isolation:', 'Claude']) {
     assert.ok(!METHOD.includes(word), `still says ${word}`)
   }
-  assert.match(METHOD, /goes to a subagent: the subagent tool, with a prompt that has a line\n {2}"node: <id>"\./)
+  assert.match(METHOD, /goes to a subagent: the subagent tool, with a prompt that has a line\s+"node: <id>"\./)
   assert.match(METHOD, /\/goal resume/)
   assert.equal(DSH_TERMS.endCommand, 'their /pm end')
   assert.deepEqual(childRole('Build it.\nnode: n12\n'), { kind: 'worker', named: 'n12' })
   assert.deepEqual(childRole('review: n3'), { kind: 'reviewer', named: 'n3' })
   assert.equal(childRole('the node: n3 is mentioned in passing'), undefined)
+})
+
+test('the DSH method reads cleanly: each paragraph and bullet filled to 100 columns, no line broken short', () => {
+  const lines = METHOD.split('\n')
+  for (const [i, line] of lines.entries()) {
+    assert.ok(line.length <= 100, `line ${i + 1} is ${line.length} columns: ${line}`)
+    const next = lines[i + 1]
+    // A line followed by more of its own paragraph or bullet had no room for the next word.
+    const continues = line.trim() !== '' && next !== undefined && next.trim() !== '' && !next.startsWith('- ') && !line.startsWith('#') && !/^[A-Z][a-z]+:$/.test(line)
+    if (continues) {
+      const word = next.trim().match(/^"[^"]*"\S*|^\S+/)![0]
+      assert.ok(line.length + 1 + word.length > 100, `line ${i + 1} breaks short before "${word}": ${line}`)
+    }
+  }
+  assert.ok(METHOD.replace(/\s+/g, ' ').includes('only a prompt that names its node gets the block. The runtime appends'))
+  // Only the wrapping differs from the method's text in DSH's words: no word changed.
+  assert.equal(METHOD.replace(/\s+/g, ' '), methodText(DSH_TERMS).replace(/\s+/g, ' '))
 })
 
 test('the worker and reviewer texts are the Claude Code plugin\'s agents, word for word', () => {

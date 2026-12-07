@@ -3,17 +3,17 @@
 import type { HostTerms } from '../src/method'
 
 /**
- * The method in DSH's terms. A worker is an ordinary `subagent` child whose prompt names its
+ * The method in DSH's terms, without line breaks: the adapter rewraps the method (reflow). A worker is an ordinary `subagent` child whose prompt names its
  * node on a line of its own ("node: n3"); a reviewer's names it as "review: n3". Only a child
  * whose prompt names a node gets <pm-context>, so the model's own exploration children do not
  * move nodes to review.
  */
 export const DSH_TERMS: HostTerms = {
   worker: 'subagent whose prompt names its node',
-  dispatch: 'the subagent tool, with a prompt that has a line\n  "node: <id>"',
-  nameNode: 'Name the node that way even when it is the current focus: only a prompt that names its\n  node gets the block.',
-  isolation: 'each get their own checkout (a git worktree, given as the subagent\'s\n  cwd)',
-  review: 'a subagent whose prompt has a line\n  "review: <id>"',
+  dispatch: 'the subagent tool, with a prompt that has a line "node: <id>"',
+  nameNode: 'Name the node that way even when it is the current focus: only a prompt that names its node gets the block.',
+  isolation: 'each get their own checkout (a git worktree, given as the subagent\'s cwd)',
+  review: 'a subagent whose prompt has a line "review: <id>"',
   goalLoop: ' (an active goal is paused; the human resumes it with /goal resume)',
   endCommand: 'their /pm end',
   assistant: 'the agent',

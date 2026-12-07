@@ -9,7 +9,8 @@
 // back) and forks it at an earlier turn (the fork's books stop at the cut).
 //
 //   node --test dsh/test/e2e.test.mjs        (after `node dsh/build.mjs`)
-// DSH is found at $PM_DSH_ENTRY, else the AItelier host install; the test skips without one.
+// DSH is found at $PM_DSH_ENTRY, else the AItelier host install; without one the test fails (it is
+// what `npm run test:dsh` is for, so a missing DSH must not read as a pass).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -37,7 +38,7 @@ const URL_ = process.env.PM_E2E_URL, PHASE = process.env.PM_E2E_PHASE;
 const post = (path, body) => fetch(URL_ + path, { method: 'POST', body: JSON.stringify(body) }).catch(() => {});
 const tool = (id, name, args) => ({ type: 'tool-call', id, name, arguments: JSON.stringify(args) });
 const say = text => ({ type: 'text', text });
-const ROOT = 'pm-root', FORK = 'pm-fork';
+const ROOT = 'pm-root', FORK = 'pm-fork', FORK2 = 'pm-fork2';
 const opts = { provider: 'fixture', model: 'pm-model' };
 export function apply(ctx) {
   const done = new Set(), said = new Set();
@@ -59,7 +60,10 @@ export function apply(ctx) {
       ?? when(text, 'H4 finish',
         () => once('propose', () => tool('propose', 'pm_end', { summary: 'search shipped' })),
         () => once('after-end', () => say('SHOULD_NOT_RUN')))
-    : when(text, 'H6 in the fork',
+    : when(text, 'H7 in the second fork',
+        () => once('status4', () => tool('status4', 'pm_status', {})),
+        () => once('forked2', () => say('FORKED2')))
+      ?? when(text, 'H6 in the fork',
         () => once('status3', () => tool('status3', 'pm_status', {})),
         () => once('forked', () => say('FORKED')))
       ?? when(text, 'H5 where are we',
@@ -72,7 +76,7 @@ export function apply(ctx) {
       const tools = (options.tools ?? []).map(t => t.name);
       let block;
       if (!tools.length) block = say('Fixture summary of the conversation.');
-      else if (options.sessionId === ROOT || options.sessionId === FORK) block = first(text) ?? say('IDLE');
+      else if ([ROOT, FORK, FORK2].includes(options.sessionId)) block = first(text) ?? say('IDLE');
       else if (text.includes('WORKER_FOR n1')) block = say('WORKER_DONE n1: API built, tests pass');
       else block = say('CHILD_IDLE');
       await post('/request', { session: options.sessionId, tools, text, answer: block });
@@ -127,8 +131,18 @@ export function apply(ctx) {
       const boundary = events.slice(0, h3).findLast(e => e.type === 'turn/end').seq;
       const { agent: fork } = await ctx.agents.create({ sessionId: FORK, seed: buildForkSeed(events, boundary),
         inheritedEventCount: boundary + 1, meta: { cwd: process.cwd(), isSeeded: true }, agentOptions: opts });
+      // A fork of the fork before it has a turn of its own: its books are the fork's, not the root's later
+      // ones. A /pm status adds events to the fork without a pointer, so the second cut lies past the
+      // root's D1 (written two events after the first cut).
+      facts.forkStatus = (await ctx.commands.execute(fork, '/pm status', [], AbortSignal.timeout(10000)))?.result?.kind;
+      const forkEvents = fork.session.snapshotEvents();
+      const boundary2 = forkEvents.at(-1).seq;
+      const { agent: fork2 } = await ctx.agents.create({ sessionId: FORK2, seed: buildForkSeed(forkEvents, boundary2),
+        inheritedEventCount: boundary2 + 1, meta: { cwd: process.cwd(), isSeeded: true }, agentOptions: opts });
       await turn(fork, 'H6 in the fork, what is the state?', 'FORKED');
+      await turn(fork2, 'H7 in the second fork, what is the state?', 'FORKED2');
       facts.forkBoundary = boundary;
+      facts.fork2 = { boundary: boundary2, markers: forkEvents.filter(e => e.type === 'session/end-seed').map(e => ({ seq: e.seq, data: e.data })) };
     }
     const root = ctx.agents.get(ROOT);
     facts.doctor = (await ctx.commands.execute(root, '/pm doctor', [], AbortSignal.timeout(10000)))?.result?.text;
@@ -160,8 +174,8 @@ async function runPhase(dir, phase, server) {
   return { ...server.seen, output }
 }
 
-test('pm-runtime on a real DSH: plan, [pm] lines, a worker, compaction, pm_end with a goal, resume and fork', { timeout: 300_000 }, async t => {
-  if (!existsSync(ENTRY)) return t.skip(`no DSH at ${ENTRY} (set PM_DSH_ENTRY)`)
+test('pm-runtime on a real DSH: plan, [pm] lines, a worker, compaction, pm_end with a goal, resume and fork', { timeout: 300_000 }, async () => {
+  if (!existsSync(ENTRY)) throw new Error(`no DSH at ${ENTRY}: install DSH or set PM_DSH_ENTRY to its lib/bin.js`)
   if (!existsSync(PLUGIN)) throw new Error(`build the plugin first: node dsh/build.mjs (${PLUGIN} missing)`)
   const dir = await mkdtemp(join(tmpdir(), 'pm-dsh-e2e-'))
   const server = createServer(async (req, res) => {
@@ -206,7 +220,7 @@ test('pm-runtime on a real DSH: plan, [pm] lines, a worker, compaction, pm_end w
     assert.match(root[0].text, /# The time \(pm-runtime\)/, fail('no time rule in the system prompt'))
     assert.doesNotMatch(root[0].text, /Working as the project's PM/, 'the method comes only with a plan')
     assert.match(result('init').text, /^Started the plan\.[\s\S]*# Working as the project's PM/)
-    assert.deepEqual(Object.keys(result('init').meta ?? {}).sort(), ['ledgerRev', 'pmSession'], 'a pm_* result carries the books pointer')
+    assert.deepEqual(Object.keys(result('init').meta ?? {}).sort(), ['pmSession'], 'a pm_* result carries the books pointer')
     // The human's next message: the brief (the first since the plan began) and the [pm] lines.
     const h2 = after('H2 build the API')
     assert.match(h2.text, /<pm-brief>[\s\S]*Goal: Ship search[\s\S]*<\/pm-brief>\\n\[pm\] goal: Ship search\\n\[pm\] focus: API/, fail('H2 has no brief and lines'))
@@ -257,8 +271,16 @@ test('pm-runtime on a real DSH: plan, [pm] lines, a worker, compaction, pm_end w
     assert.ok(forked, fail2('the fork never ran pm_status'))
     assert.match(forked.text, /\[\?\] n1 API/)
     assert.doesNotMatch(forked.text, /D1|Q1/, 'the fork has books from after its cut')
+    // The fork of the fork, cut before the fork wrote anything: the fork's books, not the root's D1 from after the first cut.
+    const forked2 = two.results.find(r => r.session === 'pm-fork2' && r.callId === 'status4')
+    assert.ok(forked2, fail2('the second fork never ran pm_status'))
+    assert.match(forked2.text, /\[\?\] n1 API/)
+    assert.doesNotMatch(forked2.text, /D1|Q1/, fail2('the second fork has the root\'s books from after the first cut'))
+    assert.ok(two.done.fork2.markers.some(m => m.seq === two.done.forkBoundary + 1 && m.data?.inherited === true), fail2('DSH did not mark the fork point'))
+    const d1 = JSON.parse(readFileSync(join(books, 'pm-root.jsonl'), 'utf8').trim().split('\n').find(l => l.includes('"key":"decisions"') && l.includes('D1')))
+    assert.ok(d1.seq < two.done.fork2.boundary + 1, `the root's D1 (stamp ${d1.seq}) lies inside the second fork's cut (${two.done.fork2.boundary + 1}), so this checks the fork point`)
     const files = (await readdir(books)).sort()
-    assert.deepEqual(files, ['pm-fork.jsonl', 'pm-root.jsonl'])
+    assert.deepEqual(files, ['pm-fork.jsonl', 'pm-fork2.jsonl', 'pm-root.jsonl'])
     assert.ok(readFileSync(join(books, 'pm-fork.jsonl'), 'utf8').length < readFileSync(join(books, 'pm-root.jsonl'), 'utf8').length)
   } finally {
     server.closeAllConnections()

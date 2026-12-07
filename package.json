@@ -1,5 +1,10 @@
 {
-  "name": "pm-runtime",
+  "name": "pm-runtime-monorepo",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "sync": "node scripts/sync-core.mjs",
+    "check": "node scripts/sync-core.mjs --check",
+    "test": "node scripts/sync-core.mjs --check && node --import ./test/unit/resolve.mjs --test 'test/unit/*.spec.ts'"
+  }
 }

@@ -2,9 +2,9 @@
 // and moves between releases; the rules live in src/.
 import { atom, read, update, type Register } from 'claude-code'
 
-import { addDecision, endPlan, PmError, type Project } from '../src/core/model'
-import { focusPath, renderBrief, renderLines, renderPmContext } from '../src/core/render'
-import { formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/core/time'
+import { addDecision, endPlan, PmError, type Project } from '../src/model'
+import { focusPath, renderBrief, renderLines, renderPmContext } from '../src/render'
+import { formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/time'
 import { METHOD, TIME_RULE } from '../src/method'
 import { Store, type Key } from '../src/store'
 import { INIT_SPEC, runTool, SPECS, type ToolName } from '../src/tools'

@@ -1,3 +1,4 @@
+// GENERATED from core/tools.ts by scripts/sync-core.mjs. Do not edit: edit core/tools.ts and run npm run sync.
 // The tools Claude calls to keep the books. Each handler loads the session's books, applies one pure
 // operation, saves, logs, and answers a short text. The adapter registers the specs and
 // routes `tool.run` here.
@@ -5,9 +6,9 @@
 import {
   addDecision, addQuestion, answerQuestion, appendNote, applyFocus, applyPlanOps, archiveSettled, emptyProject,
   endPlan, markDone, nodeById, noteSection, PmError, proposeEnd, removeNote, type FocusOp, type PlanOp, type Project,
-} from './core/model'
-import { findQuote, MIN_QUOTE, SHORT_QUOTE_RECENT } from './core/quote'
-import { BRIEF_TEMP_LINES, focusPath, renderBrief } from './core/render'
+} from './model'
+import { findQuote, MIN_QUOTE, SHORT_QUOTE_RECENT } from './quote'
+import { BRIEF_TEMP_LINES, focusPath, renderBrief } from './render'
 import { ARCHIVE_AT, projectSize, type Store } from './store'
 
 export type ToolName =

@@ -252,21 +252,33 @@ They are never applied automatically.
 ## 9. Code layout
 
 ```
-pm-runtime/
-  .claude-plugin/plugin.json, marketplace.json
-  hooks/hooks.json                 { "modules": ["./register.tsx"] }
-  hooks/register.tsx               thin adapter: events → core calls, $.state I/O
-  src/core/*.ts                    pure: state model, validation, focus stack, brief and pin
-                                   rendering, quote check. No `$`, unit-tested
-  src/view.ts                      what the pane and band show
-  agents/worker.md, reviewer.md
-  types/index.d.ts                 the $.state contract
-  test/*.test.ts                   `claude plugin test`
-  DESIGN.md, README.md
+pm-runtime/                        the repository: a marketplace and a monorepo
+  .claude-plugin/marketplace.json  one entry, pm-runtime, whose source is ./claude
+  core/*.ts                        host-independent, the source of truth: the state model,
+                                   validation, focus stack, brief and pin rendering, quote
+                                   check (model, render, quote, time); the store and its
+                                   Backend interface (store); the tools (tools); the method
+                                   text (method); what the pane and band show (view).
+                                   No `$`, no I/O, unit-tested
+  scripts/sync-core.mjs            copies core/ into each plugin's src/; --check fails on drift
+  test/unit/*.spec.ts              the core's unit tests (`npm test`)
+  claude/                          the Claude Code plugin, self-contained
+    .claude-plugin/plugin.json, icon.png
+    hooks/hooks.json               { "modules": ["./register.tsx"] }
+    hooks/register.tsx             thin adapter: events → core calls, $.state I/O
+    src/*.ts                       generated copy of core/, never edited by hand
+    agents/worker.md, reviewer.md
+    types/index.d.ts               the $.state contract
+    test/*.test.ts                 `claude plugin test ./claude`
+    README.md, LICENSE, package.json, tsconfig.json
+  DESIGN.md, README.md, LICENSE, package.json
 ```
 
 The core is kept apart from the adapter because the mod API is early access and moves
-between releases. A port to classic settings hooks would rewrite only the adapter.
+between releases, and because DSH and Codex adapters are planned on the same core. A plugin
+installed from a marketplace gets only its own folder, so it cannot import `../core`: each
+plugin carries a copy that `scripts/sync-core.mjs` writes and `npm test` checks. A port to
+another host rewrites only the adapter.
 
 ## 10. Phases
 
@@ -295,7 +307,7 @@ Approved by the owner 2026-12-06, with every proposed default:
 
 There is no central store to upload to. A marketplace is any git repository that holds
 `.claude-plugin/marketplace.json`. This repository is its own marketplace, with one entry
-whose `source` is `./`. Others install it with:
+whose `source` is `./claude`. Others install it with:
 
 - `/plugin install pm-runtime --marketplace <owner>/pm-runtime` at a terminal session's
   prompt, or `claude plugin install pm-runtime --marketplace <owner>/pm-runtime` from a shell

@@ -3,12 +3,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { appendNote, applyFocus, applyPlanOps, archiveSettled, emptyProject, markDone, noteSection, PmError, removeNote, type Project } from '../../src/core/model'
-import { findQuote } from '../../src/core/quote'
-import { PM_MAX_LINES, renderBrief, renderLines, renderPmContext } from '../../src/core/render'
-import { PROMPT_HEAD, PROMPT_TAIL, Store, VALUE_MAX, type Backend, type Key } from '../../src/store'
-import { runTool, SPECS, INIT_SPEC } from '../../src/tools'
-import { METHOD } from '../../src/method'
+import { appendNote, applyFocus, applyPlanOps, archiveSettled, emptyProject, markDone, noteSection, PmError, removeNote, type Project } from '../../core/model'
+import { findQuote } from '../../core/quote'
+import { PM_MAX_LINES, renderBrief, renderLines, renderPmContext } from '../../core/render'
+import { PROMPT_HEAD, PROMPT_TAIL, Store, VALUE_MAX, type Backend, type Key } from '../../core/store'
+import { runTool, SPECS, INIT_SPEC } from '../../core/tools'
+import { METHOD } from '../../core/method'
 
 const NOW = '2026-12-06T02:00:00Z'
 
@@ -267,7 +267,7 @@ test('the method and the agents name only tools the runtime registers', () => {
 })
 
 test('ending: a proposal is one open question listing what is left; ending answers it', async () => {
-  const { proposeEnd, endPlan } = await import('../../src/core/model')
+  const { proposeEnd, endPlan } = await import('../../core/model')
   let p = emptyProject('Ship search')
   p = { ...p, plan: applyPlanOps(p.plan, [{ op: 'add', title: 'API' }, { op: 'add', title: 'docs' }], NOW).plan }
   p = { ...p, plan: markDone(p.plan, 'n1', 'tests pass', NOW) }
@@ -283,7 +283,7 @@ test('ending: a proposal is one open question listing what is left; ending answe
 })
 
 test('an ended plan is no plan: exists is false, load refuses, init starts clean', async () => {
-  const { endPlan } = await import('../../src/core/model')
+  const { endPlan } = await import('../../core/model')
   const store = new Store(memBackend())
   await store.init(emptyProject('Ship search'))
   await store.archive([{ id: 'n9', title: 'old', state: 'done', parent: null } as any])

@@ -1,6 +1,6 @@
 // What the human sees, as data: the band and the pane in hooks/register.tsx draw from it.
-import { activeDecisions, children, type Project } from './core/model'
-import { focusPath } from './core/render'
+import { activeDecisions, children, type Project } from './model'
+import { focusPath } from './render'
 
 export const PANE_ID = 'pm-runtime'
 

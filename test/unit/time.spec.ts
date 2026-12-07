@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { formatTime, resolveZone, timeLine } from '../../src/core/time'
+import { formatTime, resolveZone, timeLine } from '../../core/time'
 
 const AT = Date.UTC(2026, 11, 6, 9, 30, 59)
 

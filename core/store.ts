@@ -3,7 +3,7 @@
 // a fork and a compaction carry them, a rewind puts back what stood then, and /clear starts
 // without them. Two sessions on one repository never share or race on them.
 
-import { PmError, type Decision, type LogEntry, type PlanNode, type Project } from './core/model'
+import { PmError, type Decision, type LogEntry, type PlanNode, type Project } from './model'
 
 export type Key = 'project' | 'decisions' | 'log' | 'prompts' | 'runtime' | 'archive'
 

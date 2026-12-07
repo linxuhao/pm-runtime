@@ -42,5 +42,12 @@ export function formatTime(ms: number, timeZone?: string): string {
 /** The line a user message, or a tool result in a long turn, carries. */
 export const timeLine = (ms: number, timeZone?: string): string => `[time] ${formatTime(ms, timeZone)}`
 
+/**
+ * The line a worker's or reviewer's <pm-context> carries: the time it was sent, in the PM's
+ * zone, and how to read the clock in that zone. Fixed for the spawn, so its prompt caches.
+ */
+export const contextTimeLine = (ms: number, timeZone?: string): string =>
+  `Time: ${formatTime(ms, timeZone)}. Write times in this zone; for a fresh one: TZ=${resolveZone(timeZone)} date`
+
 /** A newer time rides on a tool result once this long has passed since the model last saw one. */
 export const STAMP_EVERY_MS = 60_000

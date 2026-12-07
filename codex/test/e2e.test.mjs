@@ -209,6 +209,7 @@ test('pm-runtime on codex: plan, [pm] lines, a worker, the D10 refusal, ending, 
   const brief = messages(childReq.body).filter(m => m.role === 'user').map(m => m.text).join('\n')
   assert.match(brief, /^node: n1\nWORKER_FOR n1: build the API\n\nYou are a worker on a project/m)
   assert.match(brief, /<pm-context>\nProject goal: Ship search\nNode n1: API/)
+  assert.match(brief, /\nTime: \d{4}-\d\d-\d\d \d\d:\d\d UTC \(UTC\+00:00\)\. Write times in this zone; for a fresh one: TZ=UTC date\n<\/pm-context>/, 'the time in the PM\'s zone')
   assert.ok(!messages(childReq.body).some(m => /\[pm\] goal|H1 ship search/.test(m.text)), 'a worker starts fresh: not the PM\'s thread, no [pm] lines')
   assert.equal(node(root, 'n1').state, 'review', 'the report moved n1 to review')
   assert.ok(books(root).log.some(l => l.kind === 'report' && /WORKER_DONE n1/.test(l.text)))

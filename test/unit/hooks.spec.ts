@@ -287,6 +287,8 @@ test('a worker that compacts gets its node\'s facts again; an agent not dispatch
   const text = (await workerCompactionContext(store, 'a1'))!
   assert.match(text, /^<pm-context>[\s\S]*Node n2: docs[\s\S]*<\/pm-context>\n\[pm\] Your context was compacted/)
   assert.equal(await workerCompactionContext(store, 'a9'), undefined)
+  // With the host's time line, the facts carry the time now.
+  assert.match((await workerCompactionContext(store, 'a1', 'Time: now'))!, /\nTime: now\n<\/pm-context>\n\[pm\] Your context/)
 })
 
 // ---- the end of a turn -------------------------------------------------------------------

@@ -99,6 +99,10 @@ test('pm-context carries the node, the binding decisions and the open questions,
   assert.match(ctx, /D3/)
   assert.doesNotMatch(ctx, /D2/)
   assert.match(ctx, /Q1: which bench/)
+  // No time line unless the host gives one; given, it is the block's last line.
+  assert.doesNotMatch(ctx, /Time:/)
+  const timed = renderPmContext(p, 'n2', 'Time: 2026-12-06 10:30 Europe/Paris (UTC+01:00).')
+  assert.match(timed, /\nTime: 2026-12-06 10:30 Europe\/Paris \(UTC\+01:00\)\.\n<\/pm-context>$/)
 })
 
 test('tools: init, plan, focus, decide with a real quote, refuse an invented one, done', async () => {

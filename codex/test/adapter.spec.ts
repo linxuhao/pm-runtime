@@ -221,6 +221,13 @@ test('a spawn with a node: line gets the worker text and <pm-context>; its repor
   assert.deepEqual(b.state.reports, {})
 })
 
+test('a worker\'s <pm-context> ends with the time in the PM\'s zone', async () => {
+  const h = await planned()
+  h.env.timeZone = 'Europe/Paris'
+  const pre: any = await h.hook({ hook_event_name: 'PreToolUse', turn_id: 't2', tool_name: 'spawn_agent', tool_use_id: 'c1', tool_input: { message: 'node: n1\nbuild the API' } })
+  assert.ok(pre.hookSpecificOutput.updatedInput.message.endsWith('\nTime: 2026-12-07 10:00 Europe/Paris (UTC+01:00). Write times in this zone; for a fresh one: TZ=Europe/Paris date\n</pm-context>'))
+})
+
 test('reports that never bind are kept a few, for minutes; a worker that stops again after its report is logged again', async () => {
   const h = await planned()
   await h.hook({ hook_event_name: 'UserPromptSubmit', turn_id: 't2', prompt: 'build the API now' })

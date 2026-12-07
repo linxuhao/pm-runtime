@@ -14,7 +14,7 @@ import { methodText, reflow, TIME_RULE } from '../src/method'
 import { PmError } from '../src/model'
 import { renderPmContext } from '../src/render'
 import { Store } from '../src/store'
-import { formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/time'
+import { contextTimeLine, formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/time'
 import { INIT_SPEC, SPECS, type ToolName } from '../src/tools'
 import { forkSource, Journal, pointerOf, type JournalOptions, type Pointer } from './journal'
 import { childRole, DSH_TERMS, EDIT_TOOLS, REVIEWER_TEXT, SUBAGENT_TOOLS, WORK_TOOLS, WORKER_TEXT } from './terms'
@@ -221,6 +221,11 @@ export class PmRuntime {
   private stampAt(books: Books, ms: number): string {
     books.lastStampAt = ms
     return timeLine(ms, this.timeZone)
+  }
+
+  /** The time line a worker's <pm-context> carries, in the PM's zone; none when the time lines are off. */
+  private contextTime(): string | undefined {
+    return this.stamps ? contextTimeLine(this.now(), this.timeZone) : undefined
   }
 
   /** The books of a root session: its journal, or for a fork, its source's up to the cut. */
@@ -436,7 +441,7 @@ export class PmRuntime {
     const id = agent.session.id
     // A child that compacted gets its node's facts again; it was told them once.
     if (books.compactedChildren.delete(id)) {
-      const text = await books.serial(() => workerCompactionContext(books.store, id))
+      const text = await books.serial(() => workerCompactionContext(books.store, id, this.contextTime()))
       if (!text) return undefined
       this.count('child-compaction')
       return userMessage(text, { kind: SOURCE_KIND, form: 'snapshot', summary: '<pm-context> after compaction', ...books.pointer() })
@@ -456,7 +461,7 @@ export class PmRuntime {
       const node = (await calledNode(books.store, spawn?.callId)) ?? (role.kind === 'worker' ? dispatchNode(project, brief) : named ?? project.focus.at(-1)?.node)
       const description = spawn?.description || brief.split('\n').find(l => l.trim() && !childRole(l))?.trim().slice(0, 120) || '(no description)'
       await recordDispatch(books.store, { agentId: id, toolUseId: spawn?.callId, node, kind: role.kind, description }, this.iso())
-      return `${role.kind === 'worker' ? WORKER_TEXT : REVIEWER_TEXT}\n\n${renderPmContext(await books.store.load(), node)}`
+      return `${role.kind === 'worker' ? WORKER_TEXT : REVIEWER_TEXT}\n\n${renderPmContext(await books.store.load(), node, this.contextTime())}`
     })
     if (!text) return undefined
     this.count('dispatch')

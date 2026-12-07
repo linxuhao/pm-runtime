@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { formatTime, resolveZone, timeLine } from '../../core/time'
+import { contextTimeLine, formatTime, resolveZone, timeLine } from '../../core/time'
 
 const AT = Date.UTC(2026, 11, 6, 9, 30, 59)
 
@@ -22,4 +22,11 @@ test('an unknown or empty zone falls back to the host\'s', () => {
   assert.equal(resolveZone(''), host)
   assert.equal(resolveZone('  Asia/Tokyo '), 'Asia/Tokyo')
   assert.match(timeLine(AT, 'Mars/Olympus'), /^\[time\] 2026-12-0[56] \d\d:\d\d \S+ \(UTC[+-]\d\d:\d\d\)$/)
+})
+
+test('a worker\'s time line: the PM\'s zone, and the command that reads the clock in it', () => {
+  assert.equal(contextTimeLine(AT, 'Europe/Paris'), 'Time: 2026-12-06 10:30 Europe/Paris (UTC+01:00). Write times in this zone; for a fresh one: TZ=Europe/Paris date')
+  // An unknown zone is the host's, in the command too.
+  const host = Intl.DateTimeFormat().resolvedOptions().timeZone
+  assert.ok(contextTimeLine(AT, 'Mars/Olympus').endsWith(`TZ=${host} date`))
 })

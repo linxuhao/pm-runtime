@@ -7,7 +7,7 @@ import {
 } from '../src/hooks'
 import { TIME_RULE } from '../src/method'
 import { renderBrief, renderPmContext } from '../src/render'
-import { STAMP_EVERY_MS, timeLine } from '../src/time'
+import { contextTimeLine, STAMP_EVERY_MS, timeLine } from '../src/time'
 import {
   childRole, CODEX_TERMS, EDIT_TOOLS, METHOD, PM_TOOL, PROPOSAL_DENIAL, REVIEWER_TEXT, SPAWN_TOOL, WORK_TOOLS, WORKER_TEXT,
 } from './terms'
@@ -183,7 +183,7 @@ const preToolUse = (input: HookInput, env: HookEnv) =>
     const node = role.kind === 'worker' ? dispatchNode(project, message) : named ?? project.focus.at(-1)?.node
     const description = message.split('\n').find(l => l.trim() && !childRole(l))?.trim().slice(0, 120) || '(no description)'
     s.state.spawns[input.tool_use_id] = { node, kind: role.kind, description }
-    const added = `${role.kind === 'worker' ? WORKER_TEXT : REVIEWER_TEXT}\n\n${renderPmContext(project, node)}`
+    const added = `${role.kind === 'worker' ? WORKER_TEXT : REVIEWER_TEXT}\n\n${renderPmContext(project, node, contextTimeLine(env.clock(), env.timeZone))}`
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: withAppended(toolInput, added) } }
   })
 

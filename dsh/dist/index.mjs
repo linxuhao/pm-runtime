@@ -356,7 +356,7 @@ var renderBrief = (project, workers = {}) => {
   parts.push("</pm-brief>");
   return parts.join("\n");
 };
-var renderPmContext = (project, nodeId) => {
+var renderPmContext = (project, nodeId, time) => {
   const lines = ["<pm-context>", `Project goal: ${oneLine(project.plan.goal)}`];
   if (nodeId) {
     const node = nodeById(project.plan, nodeId);
@@ -370,6 +370,7 @@ var renderPmContext = (project, nodeId) => {
   if (qs.length) lines.push("Questions still open with the human (do not decide these yourself):", ...qs.map((q) => `- ${q.id}: ${oneLine(q.text)}`));
   const notes = noteSection(project.notes, "permanent");
   if (notes) lines.push("Design notes the PM keeps (facts found so far, not the human's decisions):", clip(notes, CONTEXT_NOTES_CHARS));
+  if (time) lines.push(time);
   lines.push("</pm-context>");
   return lines.join("\n");
 };
@@ -862,11 +863,11 @@ var countCompactionBrief = async (store) => {
   const rt = await store.runtime();
   await store.saveRuntime({ ...rt, compaction_briefs: rt.compaction_briefs + 1 });
 };
-var workerCompactionContext = async (store, agentId) => {
+var workerCompactionContext = async (store, agentId, time) => {
   const node = (await store.runtime()).dispatches[agentId];
   if (!node) return void 0;
   const project = await store.load();
-  return `${renderPmContext(project, project.plan.nodes.some((n) => n.id === node) ? node : void 0)}
+  return `${renderPmContext(project, project.plan.nodes.some((n) => n.id === node) ? node : void 0, time)}
 [pm] Your context was compacted; the facts above still bind your work.`;
 };
 var countTurn = async (store, logged) => {
@@ -1077,6 +1078,7 @@ function formatTime(ms, timeZone) {
   }
 }
 var timeLine = (ms, timeZone) => `[time] ${formatTime(ms, timeZone)}`;
+var contextTimeLine = (ms, timeZone) => `Time: ${formatTime(ms, timeZone)}. Write times in this zone; for a fresh one: TZ=${resolveZone(timeZone)} date`;
 var STAMP_EVERY_MS = 6e4;
 
 // dsh/adapter/journal.ts
@@ -1489,6 +1491,10 @@ var PmRuntime = class {
     books.lastStampAt = ms;
     return timeLine(ms, this.timeZone);
   }
+  /** The time line a worker's <pm-context> carries, in the PM's zone; none when the time lines are off. */
+  contextTime() {
+    return this.stamps ? contextTimeLine(this.now(), this.timeZone) : void 0;
+  }
   /** The books of a root session: its journal, or for a fork, its source's up to the cut. */
   open(session) {
     const live = this.books.get(session.id);
@@ -1677,7 +1683,7 @@ ${METHOD}`;
     if (!books || !books.hasPlan()) return void 0;
     const id = agent.session.id;
     if (books.compactedChildren.delete(id)) {
-      const text3 = await books.serial(() => workerCompactionContext(books.store, id));
+      const text3 = await books.serial(() => workerCompactionContext(books.store, id, this.contextTime()));
       if (!text3) return void 0;
       this.count("child-compaction");
       return userMessage(text3, { kind: SOURCE_KIND, form: "snapshot", summary: "<pm-context> after compaction", ...books.pointer() });
@@ -1698,7 +1704,7 @@ ${METHOD}`;
       await recordDispatch(books.store, { agentId: id, toolUseId: spawn?.callId, node, kind: role.kind, description }, this.iso());
       return `${role.kind === "worker" ? WORKER_TEXT : REVIEWER_TEXT}
 
-${renderPmContext(await books.store.load(), node)}`;
+${renderPmContext(await books.store.load(), node, this.contextTime())}`;
     });
     if (!text2) return void 0;
     this.count("dispatch");

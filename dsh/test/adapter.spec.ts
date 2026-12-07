@@ -45,11 +45,11 @@ const agent = (s: DshSession): DshAgent & { reg: Registered; injected: DshMessag
 
 const human = (text: string): DshMessage => ({ id: 'm', role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
 
-const setup = (over: { goals?: GoalView; stateDir?: string; timestamps?: boolean } = {}) => {
+const setup = (over: { goals?: GoalView; stateDir?: string; timestamps?: boolean; timezone?: string } = {}) => {
   const clock = { ms: T0 }
   const goal = { view: over.goals, paused: [] as unknown[] }
   const pm = new PmRuntime({
-    config: { stateDir: over.stateDir ?? dir(), timezone: 'UTC', timestamps: over.timestamps },
+    config: { stateDir: over.stateDir ?? dir(), timezone: over.timezone ?? 'UTC', timestamps: over.timestamps },
     clock: () => clock.ms,
     goals: () => ({ get: () => goal.view, pause: (_a, ref) => { goal.paused.push(ref); goal.view = { ...goal.view!, phase: 'paused' } } }),
   })
@@ -553,6 +553,28 @@ test('a child that compacted gets its node\'s facts again at its next step', asy
   const [again] = await step(kid, [])
   assert.match(text(again!), /^<pm-context>[\s\S]*Node n1: API[\s\S]*Your context was compacted/)
   void pm
+})
+
+test('a worker\'s <pm-context> ends with the time in the PM\'s zone, again after it compacts; none with timestamps off', async () => {
+  for (const timestamps of [undefined, false]) {
+    const { a, step, call, emit, clock } = setup({ timezone: 'Europe/Paris', timestamps })
+    await step(a, [human('Ship search')])
+    await call('pm_init', { goal: 'Ship search' })
+    await call('pm_plan', { ops: [{ op: 'add', title: 'API' }] })
+    const kidSession = session('kid', { origin: 'subagent', parentSession: 'root' })
+    const kid = agent(kidSession)
+    const [ctx] = await step(kid, [human('node: n1\nBuild it.')])
+    clock.ms += 3_600_000
+    emit(kidSession, 'compaction/end', { turn: 1 })
+    const [again] = await step(kid, [])
+    if (timestamps === false) {
+      assert.doesNotMatch(text(ctx!), /Time:/)
+      assert.doesNotMatch(text(again!), /Time:/)
+      continue
+    }
+    assert.ok(text(ctx!).endsWith('\nTime: 2026-12-07 10:00 Europe/Paris (UTC+01:00). Write times in this zone; for a fresh one: TZ=Europe/Paris date\n</pm-context>'))
+    assert.match(text(again!), /\nTime: 2026-12-07 11:00 Europe\/Paris \(UTC\+01:00\)\. Write times in this zone; for a fresh one: TZ=Europe\/Paris date\n<\/pm-context>\n\[pm\] Your context was compacted/)
+  }
 })
 
 // ---- turns and /pm ----------------------------------------------------------------------

@@ -5,7 +5,7 @@ import { atom, read, update, type Register } from 'claude-code'
 import { afterCompaction, countTurn, dispatchNode, freshPending, promptContext, recordDispatch, recordReport, rememberEarly, rememberWords, runCommand, runPmTool, turnNudges, workerCompactionContext, calledNode } from '../src/hooks'
 import { PmError, type Project } from '../src/model'
 import { renderPmContext } from '../src/render'
-import { formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/time'
+import { contextTimeLine, formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/time'
 import { CLAUDE_TERMS, methodText, TIME_RULE } from '../src/method'
 import { Store, type Key } from '../src/store'
 import { INIT_SPEC, SPECS, type ToolName } from '../src/tools'
@@ -65,6 +65,11 @@ async function clockNow($: any): Promise<number> {
 function stampAt(ms: number): string {
   S.lastStampAt = ms
   return timeLine(ms, S.timeZone)
+}
+
+/** The time line a worker's <pm-context> carries, in the PM's zone; none when the time lines are off. */
+async function contextTime($: any): Promise<string | undefined> {
+  return S.stamps ? contextTimeLine(await clockNow($), S.timeZone) : undefined
 }
 
 /**
@@ -325,7 +330,7 @@ export const register: Register = (on, options) => {
     if (!(await s.exists().catch(() => false))) return ran
     // A worker that compacts gets its node's facts back; it was told them only once.
     if (e.agentId) {
-      const text = await workerCompactionContext(s, e.agentId)
+      const text = await workerCompactionContext(s, e.agentId, await contextTime($))
       if (!text) return ran
       count('session.compact:worker')
       return { ...ran, messages: [...ran.messages, { role: 'user' as const, text, toolUses: [] }] }
@@ -389,7 +394,7 @@ export const register: Register = (on, options) => {
     const s = await ensure($)
     // A resumed spawn of an earlier Agent call keeps that call's node, not the focus of the moment.
     const node = (await calledNode(s, e.tool_use_id)) ?? dispatchNode(project, e.prompt)
-    const ran = await next({ ...e, prompt: `${e.prompt}\n\n${renderPmContext(project, node)}` })
+    const ran = await next({ ...e, prompt: `${e.prompt}\n\n${renderPmContext(project, node, await contextTime($))}` })
     if (ran.deny) return ran
     const kind = e.subagentType === WORKER ? 'worker' : 'reviewer'
     await serial(() => recordDispatch(s, { agentId: ran.agentId, toolUseId: e.tool_use_id, node, kind, description: e.description }, now()))

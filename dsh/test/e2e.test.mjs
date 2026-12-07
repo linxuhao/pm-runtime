@@ -254,6 +254,7 @@ test('pm-runtime on a real DSH: plan, [pm] lines, a worker, compaction, pm_end w
     const worker = one.requests.find(r => r.session !== 'pm-root' && r.text.includes('WORKER_FOR n1'))
     assert.ok(worker, fail('the worker never ran'))
     assert.match(worker.text, /You are a worker on a project[\s\S]*<pm-context>[\s\S]*Node n1: API[\s\S]*Done when: tests pass[\s\S]*<\/pm-context>/)
+    assert.match(worker.text, /\(none\)\\nTime: \d{4}-\d\d-\d\d \d\d:\d\d UTC \(UTC\+00:00\)\. Write times in this zone; for a fresh one: TZ=UTC date\\n<\/pm-context>/, 'the time in the PM\'s zone')
     assert.deepEqual(worker.tools.filter(n => n.startsWith('pm_')), [])
     assert.doesNotMatch(worker.text, /Working as the project's PM/, 'the method is the root\'s')
     // Its report moved the node to review before the PM looked.

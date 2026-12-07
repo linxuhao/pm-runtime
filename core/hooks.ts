@@ -192,12 +192,15 @@ export const afterCompaction = async (store: Store): Promise<string> => {
   return brief
 }
 
-/** A worker compacted: its node's facts again, which it was told only once. None for an agent not dispatched. */
-export const workerCompactionContext = async (store: Store, agentId: string): Promise<string | undefined> => {
+/**
+ * A worker compacted: its node's facts again, which it was told only once, with the time now
+ * (contextTimeLine, none when the time lines are off). None for an agent not dispatched.
+ */
+export const workerCompactionContext = async (store: Store, agentId: string, time?: string): Promise<string | undefined> => {
   const node = (await store.runtime()).dispatches[agentId]
   if (!node) return undefined
   const project = await store.load()
-  return `${renderPmContext(project, project.plan.nodes.some(n => n.id === node) ? node : undefined)}\n[pm] Your context was compacted; the facts above still bind your work.`
+  return `${renderPmContext(project, project.plan.nodes.some(n => n.id === node) ? node : undefined, time)}\n[pm] Your context was compacted; the facts above still bind your work.`
 }
 
 // ---- the end of a turn ----------------------------------------------------------------

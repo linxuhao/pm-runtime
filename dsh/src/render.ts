@@ -127,8 +127,11 @@ export const renderBrief = (project: Project, workers: Workers = {}): string => 
   return parts.join('\n')
 }
 
-/** The facts appended to a worker's or reviewer's prompt. Facts only: the PM writes the brief itself. */
-export const renderPmContext = (project: Project, nodeId: string | undefined): string => {
+/**
+ * The facts appended to a worker's or reviewer's prompt. Facts only: the PM writes the brief itself.
+ * time is the PM's time line (contextTimeLine), none when the time lines are off.
+ */
+export const renderPmContext = (project: Project, nodeId: string | undefined, time?: string): string => {
   const lines = ['<pm-context>', `Project goal: ${oneLine(project.plan.goal)}`]
   if (nodeId) {
     const node = nodeById(project.plan, nodeId)
@@ -142,6 +145,7 @@ export const renderPmContext = (project: Project, nodeId: string | undefined): s
   if (qs.length) lines.push('Questions still open with the human (do not decide these yourself):', ...qs.map(q => `- ${q.id}: ${oneLine(q.text)}`))
   const notes = noteSection(project.notes, 'permanent')
   if (notes) lines.push('Design notes the PM keeps (facts found so far, not the human\'s decisions):', clip(notes, CONTEXT_NOTES_CHARS))
+  if (time) lines.push(time)
   lines.push('</pm-context>')
   return lines.join('\n')
 }

@@ -363,6 +363,24 @@ test('with timestamps off, no [time] line and no time rule', { options: { timest
   expect(sectionIds(await compose($, ['Agent']))).toEqual([])
 })
 
+test('a worker\'s <pm-context> ends with the time in the PM\'s zone; again after it compacts', { options: { timezone: 'Europe/Paris' } } as any, async ($: any, on: any) => {
+  const disk = await seeded($, on)
+  await spawn($, 'Profile the ranker.')
+  expect(disk.seen.agentPrompt.split('\n').slice(-2).join('\n')).toBe('Time: 2026-12-06 10:30 Europe/Paris (UTC+01:00). Write times in this zone; for a fresh one: TZ=Europe/Paris date\n</pm-context>')
+  CLOCK.ms += 3_600_000
+  const r = await $.session.compact({ trigger: 'auto', agentId: 'a1', messages: [{ role: 'user', text: 'x', toolUses: [] }] } as any)
+  expect((r as any).messages.at(-1).text).toContain('\nTime: 2026-12-06 11:30 Europe/Paris (UTC+01:00). Write times in this zone; for a fresh one: TZ=Europe/Paris date\n</pm-context>')
+})
+
+test('with timestamps off, a worker\'s <pm-context> has no time line', { options: { timestamps: false, timezone: 'Europe/Paris' } } as any, async ($: any, on: any) => {
+  const disk = await seeded($, on)
+  await spawn($, 'Profile the ranker.')
+  expect(disk.seen.agentPrompt).toContain('<pm-context>')
+  expect(disk.seen.agentPrompt).not.toContain('Time:')
+  const r = await $.session.compact({ trigger: 'auto', agentId: 'a1', messages: [{ role: 'user', text: 'x', toolUses: [] }] } as any)
+  expect((r as any).messages.at(-1).text).not.toContain('Time:')
+})
+
 test('pm_end without a quote proposes and ends the turn; the human\'s words end the plan', async ($, on) => {
   await seeded($, on)
   const proposed = await call($, 'pm_end', { summary: 'search shipped' })

@@ -355,7 +355,7 @@ var renderBrief = (project, workers = {}) => {
   parts.push("</pm-brief>");
   return parts.join("\n");
 };
-var renderPmContext = (project, nodeId) => {
+var renderPmContext = (project, nodeId, time) => {
   const lines = ["<pm-context>", `Project goal: ${oneLine(project.plan.goal)}`];
   if (nodeId) {
     const node = nodeById(project.plan, nodeId);
@@ -369,6 +369,7 @@ var renderPmContext = (project, nodeId) => {
   if (qs.length) lines.push("Questions still open with the human (do not decide these yourself):", ...qs.map((q) => `- ${q.id}: ${oneLine(q.text)}`));
   const notes = noteSection(project.notes, "permanent");
   if (notes) lines.push("Design notes the PM keeps (facts found so far, not the human's decisions):", clip(notes, CONTEXT_NOTES_CHARS));
+  if (time) lines.push(time);
   lines.push("</pm-context>");
   return lines.join("\n");
 };
@@ -1014,6 +1015,7 @@ function formatTime(ms, timeZone) {
   }
 }
 var timeLine = (ms, timeZone) => `[time] ${formatTime(ms, timeZone)}`;
+var contextTimeLine = (ms, timeZone) => `Time: ${formatTime(ms, timeZone)}. Write times in this zone; for a fresh one: TZ=${resolveZone(timeZone)} date`;
 var STAMP_EVERY_MS = 6e4;
 
 // codex/adapter/terms.ts
@@ -1520,7 +1522,7 @@ var preToolUse = (input2, env) => open3(input2, env, async (s) => {
   s.state.spawns[input2.tool_use_id] = { node, kind: role.kind, description };
   const added = `${role.kind === "worker" ? WORKER_TEXT : REVIEWER_TEXT}
 
-${renderPmContext(project, node)}`;
+${renderPmContext(project, node, contextTimeLine(env.clock(), env.timeZone))}`;
   return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: withAppended(toolInput, added) } };
 });
 var postToolUse = (input2, env) => open3(input2, env, async (s) => {

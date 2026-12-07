@@ -53,10 +53,17 @@ Restart the profile. `/pm doctor` in a session shows whether the hooks fire.
 ## Where the books live
 
 In a sidecar file per session, `<stateDir>/<session id>.jsonl`: an append-only journal, one line
-per change. A resume reopens it. A fork ("fork from a completed turn") starts with a copy of its
-source's journal up to the cut; each `[pm]` message and `pm_*` result carries a pointer to the
-journal and revision it was written against, which is how a fork finds its source. Deleting a
-session's file deletes its books.
+per change, each stamped with the session event it belongs to. A resume reopens it; a last line
+cut by a crash is dropped from the file at that point, and `/pm doctor` says so. Past 2 MB the
+journal is rewritten as one snapshot line, and the file it replaces moves to
+`<stateDir>/history/` (the newest three are kept).
+
+A fork ("fork from a completed turn") starts with its source's books as they stood at the cut.
+Each `[pm]` message and `pm_*` result carries a pointer to the session whose books it was
+written from, which is how a fork finds its source; a fork's first step writes one of its own,
+and the fork points DSH marks in the inherited events tell a fork of a fork where the books it
+inherited stop. A fork cut before the oldest kept history starts without books, and `/pm doctor`
+says so. Deleting a session's file deletes its books.
 
 DSH keeps no plugin state with a session for a plugin outside its repository (plugin records
 are reserved; an unknown event type makes the session unreadable on resume), hence the sidecar.

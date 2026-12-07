@@ -14,8 +14,8 @@ import { INIT_SPEC, runTool, SPECS } from '../../core/tools'
 
 const NOW = '2026-12-07T10:00:00Z'
 
-// The method as Claude Code users had it before it was built from host terms (v0.4.4). The
-// system-prompt section must stay byte for byte this text, for the prompt cache and for users.
+// The method as Claude Code users get it. It is their system-prompt section, held by the prompt
+// cache: a change to it is deliberate (last: one worker per node; a /goal is a stretch of the plan).
 const CLAUDE_METHOD_FIXTURE = `# Working as the project's PM (pm-runtime)
 
 This session keeps a plan, and you keep its books with the pm_* tools. The human
@@ -52,12 +52,16 @@ Dispatch:
   approach, what to watch for. Name the node as "node: <id>" if it is not the current focus. The
   runtime appends a <pm-context> block with the node, the decisions in force and the open
   questions, so you need not copy those.
+- One worker serves one node: dispatch a worker per node, its prompt naming that node. Work that
+  spans several nodes goes to several workers (side by side when they do not write the same files,
+  as below), or is split into nodes first.
 - Workers that write files at the same time each get their own worktree (isolation:
   "worktree"), or run one after another.
 - Exploration done turn by turn with the human, and one-line changes, stay with you.
 - A worker's report moves its node to review. Check it (yourself, or with a
-  "pm-runtime:reviewer" agent for anything non-trivial) before pm_done. Plan changes a worker
-  proposes go to the human; never apply them on your own.
+  "pm-runtime:reviewer" agent for anything non-trivial) before pm_done. The report counts for its
+  node only: never mark another node done on it. Plan changes a worker proposes go to the human;
+  never apply them on your own.
 
 Books:
 - Any turn that changed files ends with a pm_log line saying what it served.
@@ -66,9 +70,12 @@ Books:
 - pm_status shows the full picture when the [pm] lines are not enough.
 
 Ending:
-- When the goal looks met, or the human seems done with it, propose ending: tell them what was
-  done and what is left, then call pm_end with a summary in the same reply. The call ends your
-  turn, so you wait for their answer instead of going on (a /goal loop included).
+- When the plan's goal looks met, or the human seems done with the plan, propose ending: tell
+  them what was done and what is left, then call pm_end with a summary in the same reply. The call
+  ends your turn, so you wait for their answer instead of going on (a /goal loop included).
+- A /goal is one stretch of autonomous work inside the plan, and a plan can span several. When
+  its objective is met, complete it the way the host asks: that does not end the plan, and is no
+  reason to propose ending it.
 - The plan ends only on the human's word: pm_end with their words as quote, or their /pm end.`
 
 const memBackend = (): Backend => {
@@ -88,12 +95,12 @@ const planned = async () => {
 
 const OTHER_TERMS: HostTerms = {
   worker: 'pm worker', dispatch: 'the subagent tool, naming the node', nameNode: 'Name the node first.', isolation: 'each work in their own checkout',
-  review: 'a reviewer subagent', goalLoop: '', endCommand: 'their /pm end', assistant: 'the assistant',
+  review: 'a reviewer subagent', goalLoop: '', goal: '', endCommand: 'their /pm end', assistant: 'the assistant',
 }
 
 // ---- the method -------------------------------------------------------------------------
 
-test('the method in Claude terms is byte for byte the text Claude Code users had', () => {
+test('the method in Claude terms is byte for byte the text Claude Code users get', () => {
   assert.equal(methodText(CLAUDE_TERMS), CLAUDE_METHOD_FIXTURE)
 })
 
@@ -104,6 +111,19 @@ test('another host\'s method carries its own words and none of Claude\'s', () =>
   }
   assert.match(text, /goes to a subagent: the subagent tool, naming the node\. Keep/)
   assert.match(text, /with a reviewer subagent for anything non-trivial/)
+  // A host without a goal loop gets no line about one.
+  assert.ok(!/stretch of autonomous work/.test(text))
+})
+
+test('the method sends one worker per node, and a host goal finishing does not end the plan', () => {
+  for (const text of [methodText(CLAUDE_TERMS), methodText({ ...OTHER_TERMS, goal: 'A loop' })].map(t => t.replace(/\s+/g, ' '))) {
+    assert.match(text, /One worker serves one node: dispatch a worker per node, its prompt naming that node\./)
+    assert.match(text, /The report counts for its node only: never mark another node done on it\./)
+    assert.match(text, /When the plan's goal looks met, or the human seems done with the plan, propose ending/)
+    assert.match(text, /is one stretch of autonomous work inside the plan, and a plan can span several\. When its objective is met, complete it the way the host asks: that does not end the plan/)
+  }
+  const end = SPECS.find(s => s.name === 'pm_end')!.description
+  assert.match(end, /once the plan's goal is met\. A \/goal reaching its objective is not that/)
 })
 
 test('reflow fills each paragraph and bullet to the width, keeps a quoted phrase whole, and leaves headings and blank lines', () => {

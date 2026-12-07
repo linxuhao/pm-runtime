@@ -15,6 +15,7 @@ export const DSH_TERMS: HostTerms = {
   isolation: 'each get their own checkout (a git worktree, given as the subagent\'s cwd)',
   review: 'a subagent whose prompt has a line "review: <id>"',
   goalLoop: ' (an active goal is paused; the human resumes it with /goal resume)',
+  goal: 'A goal (/goal)',
   endCommand: 'their /pm end',
   assistant: 'the agent',
 }

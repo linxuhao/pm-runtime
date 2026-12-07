@@ -117,7 +117,8 @@ export const SPECS: Spec[] = [
   {
     name: 'pm_end',
     description:
-      'End this session\'s plan, or propose ending it. Without quote, a proposal: write it to the human in this ' +
+      'End this session\'s plan, or propose ending it once the plan\'s goal is met. A /goal reaching its objective ' +
+      'is not that: complete the goal as the host asks and go on with the plan. Without quote, a proposal: write it to the human in this ' +
       'same reply, before the call (what was done, what is left open, what you suggest). The call records it as an ' +
       'open question and ENDS YOUR TURN, so you wait for the human instead of going on, under a /goal too. With ' +
       'quote, the human\'s words agreeing to end it, verbatim: the plan ends and the [pm] lines stop; pm_init starts ' +

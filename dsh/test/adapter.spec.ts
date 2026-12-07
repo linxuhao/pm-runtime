@@ -558,6 +558,7 @@ test('the DSH method names DSH\'s tools and none of Claude Code\'s', () => {
   }
   assert.match(METHOD, /goes to a subagent: the subagent tool, with a prompt that has a line\s+"node: <id>"\./)
   assert.match(METHOD, /\/goal resume/)
+  assert.match(METHOD, /A goal \(\/goal\) is one stretch of autonomous work inside the plan/)
   assert.equal(DSH_TERMS.endCommand, 'their /pm end')
   assert.deepEqual(childRole('Build it.\nnode: n12\n'), { kind: 'worker', named: 'n12' })
   assert.deepEqual(childRole('review: n3'), { kind: 'reviewer', named: 'n3' })

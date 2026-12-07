@@ -14,15 +14,18 @@ export type HostTerms = {
   isolation: string
   /** "Check it (yourself, or with <review> for anything non-trivial) before pm_done." */
   review: string
-  /** "...instead of going on<goalLoop>." The host's autonomous loop, if it has one. */
+  /** "...instead of going on<goalLoop>." What ending the turn does to the host's autonomous loop. */
   goalLoop: string
+  /** "<goal> is one stretch of autonomous work inside the plan": the host's loop, as the human
+   * starts it. Empty when the host has none; the method then leaves that line out. */
+  goal: string
   /** "pm_end with their words as quote, or <endCommand>." */
   endCommand: string
   /** The model as the human knows it: "Ask <assistant> to start one (pm_init)". */
   assistant: string
 }
 
-/** Claude Code's words. Line breaks are part of them: the rendered METHOD must not change. */
+/** Claude Code's words. Line breaks are part of them: they are set for the text around them. */
 export const CLAUDE_TERMS: HostTerms = {
   worker: 'pm-runtime:worker',
   dispatch: 'the Agent tool with subagent_type\n  "pm-runtime:worker"',
@@ -30,6 +33,7 @@ export const CLAUDE_TERMS: HostTerms = {
   isolation: 'each get their own worktree (isolation:\n  "worktree")',
   review: 'a\n  "pm-runtime:reviewer" agent',
   goalLoop: ' (a /goal loop included)',
+  goal: 'A /goal',
   endCommand: 'their /pm end',
   assistant: 'Claude',
 }
@@ -69,10 +73,14 @@ Dispatch:
   approach, what to watch for. ${t.nameNode} The
   runtime appends a <pm-context> block with the node, the decisions in force and the open
   questions, so you need not copy those.
+- One worker serves one node: dispatch a worker per node, its prompt naming that node. Work that
+  spans several nodes goes to several workers (side by side when they do not write the same files,
+  as below), or is split into nodes first.
 - Workers that write files at the same time ${t.isolation}, or run one after another.
 - Exploration done turn by turn with the human, and one-line changes, stay with you.
-- A worker's report moves its node to review. Check it (yourself, or with ${t.review} for anything non-trivial) before pm_done. Plan changes a worker
-  proposes go to the human; never apply them on your own.
+- A worker's report moves its node to review. Check it (yourself, or with ${t.review} for anything non-trivial) before pm_done. The report counts for its
+  node only: never mark another node done on it. Plan changes a worker proposes go to the human;
+  never apply them on your own.
 
 Books:
 - Any turn that changed files ends with a pm_log line saying what it served.
@@ -81,10 +89,13 @@ Books:
 - pm_status shows the full picture when the [pm] lines are not enough.
 
 Ending:
-- When the goal looks met, or the human seems done with it, propose ending: tell them what was
-  done and what is left, then call pm_end with a summary in the same reply. The call ends your
-  turn, so you wait for their answer instead of going on${t.goalLoop}.
-- The plan ends only on the human's word: pm_end with their words as quote, or ${t.endCommand}.`
+- When the plan's goal looks met, or the human seems done with the plan, propose ending: tell
+  them what was done and what is left, then call pm_end with a summary in the same reply. The call
+  ends your turn, so you wait for their answer instead of going on${t.goalLoop}.
+${t.goal ? `- ${t.goal} is one stretch of autonomous work inside the plan, and a plan can span several. When
+  its objective is met, complete it the way the host asks: that does not end the plan, and is no
+  reason to propose ending it.
+` : ''}- The plan ends only on the human's word: pm_end with their words as quote, or ${t.endCommand}.`
 
 /**
  * The rule that goes with the [time] lines: a section of its own, sent whether or not the

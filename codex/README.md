@@ -55,8 +55,8 @@ the plugin.
 - **The method.** Once a plan exists, the method (how to work as the PM) comes from the
   SessionStart hook of every new or compacted context, and with `pm_init`'s result. Every session
   gets the time rule.
-- **Every prompt** gets a developer message after it: `[time]` and up to six `[pm]` lines, or the
-  whole brief when the conversation does not hold it yet (a resume, after a compaction). A
+- **Every prompt** gets a developer message after it: `[time]` and up to six `[pm]` lines. A
+  resume or a compaction brings the whole brief back, from the SessionStart hook. A
   `/goal` round, which no prompt starts, gets its `[pm]` lines with its first tool result. A tool
   result gets a newer `[time]` once a minute has passed. Earlier messages are never rewritten.
 - **Workers.** A `spawn_agent` whose message has a line `node: n3` is a worker on n3; a line
@@ -118,6 +118,12 @@ source the same way from the MCP server.
   rewind past a `pm_*` call, say what to undo (or re-plan).
 - **A resume repeats the brief.** The TUI may resume a thread when you switch threads; each
   resume carries the brief again.
+- **`/clear` starts without the books.** It starts a new thread with a new id and an empty
+  history, so the plan is not there (a new plan starts with `pm_init`). The thread you cleared
+  keeps its books: `codex resume` reopens it with them.
+- **A `/goal` objective cannot be quoted.** Codex gives it to the model as the thread's goal, not
+  as a prompt, and no hook sees it; on Claude Code and DSH a decision can quote it. If a decision
+  rests on those words, type them as a message.
 - **Multi-agent v2** (`features.multi_agent_v2`) is not supported: only the v1 `spawn_agent`
   is recognized.
 - The provider must return `namespace` on tool calls (above).
@@ -135,7 +141,8 @@ npm run test:codex    # the real codex binary against a scripted model (needs co
 
 `npm run test:codex` installs the plugin from this repository into a temporary `CODEX_HOME`
 and runs `codex exec` with `--dangerously-bypass-hook-trust`; `PM_E2E_KEEP=1` keeps the
-temporary directory. `src/` is generated from `../core`; edit `core/`, never `src/`. After
+temporary directory. One of its turns reports a large token usage, so Codex compacts mid-turn
+and the test checks that the brief comes back after the compaction. `src/` is generated from `../core`; edit `core/`, never `src/`. After
 changing the adapter, rebuild `dist/` and commit it.
 
 ## License

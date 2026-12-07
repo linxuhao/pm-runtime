@@ -7,6 +7,7 @@
 //   H2  [time] + the brief (resume) + [pm] lines; spawn_agent with "node: n1" gets the worker's
 //       text and <pm-context>; the worker's report moves n1 to review
 //   H6  a fork of the session after H2: its books are the plan as it stood there
+//   HC  a turn whose context fills up: Codex compacts it mid-turn, and the brief comes back
 //   H3  pm_done, then a pm_end proposal; the next tool call in that turn is refused (D10)
 //   H4  "yes, end it": pm_end with the human's words ends the plan
 //   H5  no [pm] lines once the plan has ended
@@ -17,13 +18,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { call, messages, msg, startMock } from './mock-model.mjs'
+import { call, isCompaction, messages, msg, startMock } from './mock-model.mjs'
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url))
 const CODEX = process.env.PM_CODEX_BIN ?? 'codex'
@@ -52,6 +54,14 @@ const SCRIPT = {
     () => msg('DISPATCHED'),
   ],
   'H6 in the fork': [b => call(b, 'pm_status', {}), () => msg('FORKED')],
+  // The first answer reports a context past model_auto_compact_token_limit, so Codex compacts
+  // before it samples again; the step after the compaction finds the brief and says so.
+  'HC a long turn': [
+    b => (devAfter(b, 'HC').includes(COMPACTED)
+      ? msg('COMPACTED')
+      : { items: call(b, 'pm_status', {}), usage: { input_tokens: 9000, input_tokens_details: null, output_tokens: 10, output_tokens_details: null, total_tokens: 9010 } }),
+    () => msg('NOT_COMPACTED'),
+  ],
   'H3 n1 is good': [
     b => call(b, 'pm_done', { node: 'n1', evidence: 'worker report: tests pass; the human accepted it' }),
     b => call(b, 'pm_plan', { ops: [{ op: 'drop', id: 'n2', why: 'docs come later' }] }),
@@ -86,8 +96,12 @@ const lastOutput = after => {
   return text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)
 }
 
+/** The last line of the brief SessionStart(compact) adds. */
+const COMPACTED = '[pm] The conversation was compacted.'
+
 const answer = ({ body, child }) => {
   if (child) return msg('WORKER_DONE n1: API built, tests pass')
+  if (isCompaction(body)) return msg('SUMMARY: the plan Ship search; n1 API is in review.')
   const turn = turnOf(body)
   if (!turn) return msg('IDLE')
   const k = turn.after.filter(i => i.type === 'function_call').length
@@ -101,6 +115,12 @@ const devAfter = (body, marker) => {
   const i = input.findLastIndex(it => it.type === 'message' && it.role === 'user' && (it.content ?? []).some(c => (c.text ?? '').startsWith(marker)))
   return input.slice(i + 1).filter(it => it.type === 'message' && it.role === 'developer').flatMap(it => it.content.map(c => c.text ?? '')).join('\n')
 }
+
+/** Every file under a folder, with a hash of its bytes: what Codex's hook trust hashes. */
+const filesOf = (dir, prefix = '') => readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).flatMap(e =>
+  e.isDirectory()
+    ? filesOf(join(dir, e.name), `${prefix}${e.name}/`)
+    : [`${prefix}${e.name} ${createHash('sha256').update(readFileSync(join(dir, e.name))).digest('hex')}`])
 
 const outputsOf = body => (body.input ?? []).filter(i => i.type === 'function_call_output').map(outputText)
 
@@ -125,11 +145,16 @@ test('pm-runtime on codex: plan, [pm] lines, a worker, the D10 refusal, ending, 
   const added = await run(['plugin', 'add', 'pm-runtime@pm-runtime'], env)
   assert.equal(added.code, 0, added.stderr)
   const data = join(home, 'plugins', 'data', 'pm-runtime-pm-runtime', 'sessions')
+  const installed = join(home, 'plugins', 'cache', 'pm-runtime', 'pm-runtime')
+  const pluginFiles = filesOf(installed)
+  assert.ok(pluginFiles.some(f => f.includes('dist/hook.mjs')))
 
   const common = [
     '--json', '--skip-git-repo-check', '--dangerously-bypass-hook-trust',
     '-c', 'model_provider="mock"', '-c', 'model="mock-model"',
     '-c', `model_providers.mock={name="mock",base_url="http://127.0.0.1:${mock.port}/v1",wire_api="responses"}`,
+    // The mock reports 11 tokens a response, except where HC reports more.
+    '-c', 'model_auto_compact_token_limit=5000',
   ]
   const exec = async (args, marker, { trusted = true } = {}) => {
     const from = mock.requests.length
@@ -196,6 +221,16 @@ test('pm-runtime on codex: plan, [pm] lines, a worker, the D10 refusal, ending, 
   assert.match(outputsOf(h6.requests.at(-1).body).at(-1), /\[\?\] n1 API/, 'the fork has the books at its cut')
   assert.ok(existsSync(join(data, `${fork}.jsonl`)))
 
+  // HC: the context fills mid-turn; Codex compacts it, and SessionStart(compact) brings the brief back.
+  const hc = await exec(['resume', root, 'HC a long turn'], 'HC')
+  assert.ok(hc.requests.some(r => isCompaction(r.body)), 'Codex asked for a summary: it compacted')
+  assert.deepEqual(hc.said.at(-1), 'COMPACTED')
+  const afterCompact = devAfter(hc.requests.at(-1).body, 'HC')
+  assert.match(afterCompact, /<pm-brief>\nGoal: Ship search/, 'the brief after the compaction')
+  assert.match(afterCompact, /The human's last prompt \(.{16}\): HC a long turn/)
+  assert.equal(books(root).runtime.compactions, 1)
+  assert.equal(books(root).runtime.compaction_briefs, 1)
+
   // H3: done, a proposal to end, and the next tool call in that turn refused.
   const h3 = await exec(['resume', root, 'H3 n1 is good; drop the docs for now'], 'H3')
   assert.deepEqual(h3.said, ['PROPOSING: the API is done and docs dropped; shall I end the plan?', 'PROPOSED'])
@@ -236,7 +271,5 @@ test('pm-runtime on codex: plan, [pm] lines, a worker, the D10 refusal, ending, 
   // Nothing failed in a hook, and the plugin folder was never written (hook trust hashes it).
   assert.ok(!existsSync(join(home, 'plugins', 'data', 'pm-runtime-pm-runtime', 'hook-errors.log')),
     existsSync(join(home, 'plugins', 'data', 'pm-runtime-pm-runtime', 'hook-errors.log')) ? readFileSync(join(home, 'plugins', 'data', 'pm-runtime-pm-runtime', 'hook-errors.log'), 'utf8') : '')
-  const installed = join(home, 'plugins', 'cache', 'pm-runtime', 'pm-runtime')
-  const version_ = readdirSync(installed)[0]
-  assert.ok(!readdirSync(join(installed, version_)).some(n => n.endsWith('.jsonl')))
+  assert.deepEqual(filesOf(installed), pluginFiles)
 })

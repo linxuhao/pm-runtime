@@ -25,10 +25,20 @@ export const call = (body, name, args) => {
 export const messages = body =>
   (body.input ?? []).flatMap(it => (it.type === 'message' ? (it.content ?? []).map(c => ({ role: it.role, text: c.text ?? '' })) : []))
 
+/** The first line of the prompt Codex sends to have the conversation summarized (a local compaction). */
+export const COMPACTION_PROMPT = 'You are performing a CONTEXT CHECKPOINT COMPACTION.'
+
+/** Whether a request asks for a compaction's summary: its last input item is that prompt. */
+export const isCompaction = body => {
+  const last = (body.input ?? []).at(-1)
+  return last?.type === 'message' && last.role === 'user' && (last.content ?? []).some(c => (c.text ?? '').startsWith(COMPACTION_PROMPT))
+}
+
 /**
- * Starts the mock. answer(request) returns the output items of one response; request is
- * { meta, body, child } where meta is the x-codex-turn-metadata header and child says the
- * request is a subagent's (its thread is not the session's root).
+ * Starts the mock. answer(request) returns the output items of one response, or { items, usage }
+ * to report other token usage (a large one makes Codex compact); request is { meta, body, child }
+ * where meta is the x-codex-turn-metadata header and child says the request is a subagent's (its
+ * thread is not the session's root).
  */
 export const startMock = async answer => {
   const requests = []
@@ -50,14 +60,18 @@ export const startMock = async answer => {
     const request = { meta, body, child: Boolean(meta.thread_id && meta.session_id && meta.thread_id !== meta.session_id) }
     requests.push(request)
     let items
+    let usage = { input_tokens: 10, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 11 }
     try {
-      items = [answer(request)].flat()
+      const out = answer(request)
+      if (out?.items) {
+        items = [out.items].flat()
+        if (out.usage) usage = out.usage
+      } else items = [out].flat()
     } catch (error) {
       items = [msg(`MOCK-ERROR ${error.message}`)]
     }
     request.answer = items
     const id = `r${++n}`
-    const usage = { input_tokens: 10, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 11 }
     const payload = sse([{ type: 'response.created', response: { id } }, ...items.map(done), { type: 'response.completed', response: { id, usage } }])
     res.writeHead(200, { 'content-type': 'text/event-stream', 'content-length': Buffer.byteLength(payload) })
     res.end(payload)

@@ -423,23 +423,23 @@ warm or cold, the TTL, and the causes of the latest miss (`system_prompt_changed
 `tools_changed`, `messages_rewritten`, …), so a regression shows up without a transcript
 analysis.
 
-## 15. Three hosts (v0.5.0)
+## 15. Multiple hosts (v0.5.0+)
 
-One core, three thin adapters, one repository. The core (`core/`) holds every rule and does
+One core, thin adapters, one repository. The core (`core/`) holds every rule and does
 no I/O; each adapter maps its host's events to core calls and keeps the books where its host
 allows. Each plugin folder carries a generated copy of the core, because each host installs
 only the plugin's own folder.
 
-| | Claude Code | DSH | Codex |
-|---|---|---|---|
-| Shape | a mod: hooks module (`register.tsx`) | a cordis plugin, bundled to `dist/index.mjs` | an MCP server (`pm_*` tools) and six command hooks, bundled to `dist/` |
-| The books | the session's own state (`$.state`) | a journal per session, `$DSH_HOME/pm-runtime/sessions/` | a journal per session, `$CODEX_HOME/plugins/data/…/sessions/` |
-| Workers | agent types `pm-runtime:worker` / `reviewer` | a `node:` / `review:` line in the spawn prompt | the same line in the `spawn_agent` message |
-| The method | a system-prompt section | a system-prompt section | the SessionStart hook's context |
-| `pm_end` proposal | ends the turn | ends the turn; pauses an active `/goal` as the turn stops | refuses the turn's further tool calls (a tool cannot end a Codex turn) |
-| `/pm` | a command, band and pane | a command | a skill (`$pm`) |
-| Install | Claude marketplace (`.claude-plugin/`) | `dsh plugin add` (pnpm) from GitHub or a checkout | Codex marketplace (`.agents/plugins/`) |
+| | Claude Code | DSH | Codex | Antigravity |
+|---|---|---|---|---|
+| Shape | a mod: hooks module (`register.tsx`) | a cordis plugin, bundled to `dist/index.mjs` | an MCP server (`pm_*` tools) and six command hooks, bundled to `dist/` | an MCP server (11 eager `pm_*` tools), five command hooks, bundled subagents and `/pm` skill, bundled to `dist/` |
+| The books | the session's own state (`$.state`) | a journal per session, `$DSH_HOME/pm-runtime/sessions/` | a journal per session, `$CODEX_HOME/plugins/data/…/sessions/` | a journal per session, `$PLUGIN_DATA/sessions/` |
+| Workers | agent types `pm-runtime:worker` / `reviewer` | a `node:` / `review:` line in the spawn prompt | the same line in the `spawn_agent` message | bundled `pm-worker` / `pm-reviewer` subagents (or `node:` / `review:` on any `invoke_subagent` prompt) |
+| The method | a system-prompt section | a system-prompt section | the SessionStart hook's context | `SessionStart` + `PreInvocation` `injectSteps` |
+| `pm_end` proposal | ends the turn | ends the turn; pauses an active `/goal` as the turn stops | refuses the turn's further tool calls (a tool cannot end a Codex turn) | refuses the turn's further tool calls via `PreToolUse` |
+| `/pm` | a command, band and pane | a command | a skill (`$pm`) | a skill (`/pm`) |
+| Install | Claude marketplace (`.claude-plugin/`) | `dsh plugin add` (pnpm) from GitHub or a checkout | Codex marketplace (`.agents/plugins/`) | `agy plugin install ./antigravity` or from GitHub |
 
 The rules that differ by host are stated in each host's method text and README; the decisions
-(§11) bind all three. Release numbers move together: 0.5.0 is the first
+(§11) bind all four. Release numbers move together: 0.5.0 is the first
 release of the DSH and Codex plugins and the Claude plugin's next.

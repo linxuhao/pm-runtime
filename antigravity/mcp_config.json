@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "pm": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/dist/mcp.mjs"
+      ],
+      "tools": {
+        "pm_init": { "eager": true },
+        "pm_plan": { "eager": true },
+        "pm_focus": { "eager": true },
+        "pm_decide": { "eager": true },
+        "pm_ask": { "eager": true },
+        "pm_answer": { "eager": true },
+        "pm_note": { "eager": true },
+        "pm_log": { "eager": true },
+        "pm_done": { "eager": true },
+        "pm_status": { "eager": true },
+        "pm_end": { "eager": true }
+      }
+    }
+  }
+}

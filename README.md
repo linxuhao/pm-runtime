@@ -3,7 +3,7 @@
 pm-runtime keeps a long, human-led agent session on plan: a plan tree, a focus stack with
 detours, the human's decisions, dispatch to subagents, and the time on every message.
 
-It runs on three hosts, from one shared core with a thin adapter per host. Each host's
+It runs on four hosts, from one shared core with a thin adapter per host. Each host's
 README says how to use it there and what differs.
 
 ## Claude Code
@@ -33,6 +33,15 @@ codex plugin add pm-runtime@pm-runtime
 Then trust its six hooks once in `/hooks`, and again after each update. Tested on Codex
 0.166.0. See [codex/README.md](codex/README.md).
 
+## Antigravity
+
+```
+agy plugin install https://github.com/linxuhao/pm-runtime/tree/main/antigravity
+```
+
+Or from a checkout: `agy plugin install ./antigravity`. Needs Antigravity CLI `>=1.5.22` (or
+App `>=2.38.0`) and Node 22+. See [antigravity/README.md](antigravity/README.md).
+
 ## What is in this repository
 
 | Folder | What it is |
@@ -40,6 +49,7 @@ Then trust its six hooks once in `/hooks`, and again after each update. Tested o
 | [`claude/`](claude/README.md) | The Claude Code plugin (`.claude-plugin/marketplace.json` lists it). |
 | [`dsh/`](dsh/README.md) | The DSH plugin, `pm-runtime-dsh`. |
 | [`codex/`](codex/README.md) | The Codex CLI plugin (`.agents/plugins/marketplace.json` lists it). |
+| [`antigravity/`](antigravity/README.md) | The Antigravity plugin (`antigravity/plugin.json`). |
 | `core/` | The host-independent rules: the state model, the focus stack, rendering, the quote check, the tools and the method text. No I/O. |
 | `scripts/sync-core.mjs` | Copies `core/` into each plugin's `src/` (a plugin installed from a marketplace gets only its own folder). |
 | `DESIGN.md` | The reasoning. |
@@ -48,13 +58,15 @@ Then trust its six hooks once in `/hooks`, and again after each update. Tested o
 ## Develop
 
 ```
-npm install                      # esbuild, for the DSH and Codex bundles
+npm install                      # esbuild, for the DSH, Codex and Antigravity bundles
 npm run sync                     # after editing core/: refresh each plugin's copy
 npm test                         # copies match core/, bundles match their sources, then the unit tests
 npm run build:dsh                # after editing dsh/adapter or core/: rebuild dsh/dist (committed)
 npm run build:codex              # after editing codex/adapter or core/: rebuild codex/dist (committed)
+npm run build:antigravity        # after editing antigravity/adapter or core/: rebuild antigravity/dist (committed)
 npm run test:dsh                 # the DSH plugin on a real DSH process
 npm run test:codex               # the Codex plugin on the real codex binary (needs codex on PATH)
+npm run test:antigravity         # agy plugin validate + e2e test (needs agy on PATH)
 claude plugin test ./claude
 claude plugin validate ./claude
 ```

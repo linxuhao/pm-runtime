@@ -1,0 +1,26 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "pm-runtime",
+  "displayName": "pm-runtime",
+  "version": "0.5.0",
+  "description": "Keeps long, human-led sessions on plan: a plan tree, a focus stack with detours, quote-verified human decisions, and subagent dispatch.",
+  "logo": "assets/icon.png",
+  "suggestedPrompts": [
+    "Start a pm-runtime plan for what we are building today",
+    "/pm status",
+    "Review the current node with a pm-reviewer subagent before marking it done"
+  ],
+  "author": {
+    "name": "linxuhao",
+    "url": "https://github.com/linxuhao"
+  },
+  "homepage": "https://github.com/linxuhao/pm-runtime",
+  "repository": "https://github.com/linxuhao/pm-runtime",
+  "license": "MIT",
+  "keywords": [
+    "project-management",
+    "planning",
+    "subagents",
+    "workflow"
+  ]
+}

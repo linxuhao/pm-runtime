@@ -1,0 +1,49 @@
+{
+  "pm-runtime": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./dist/hook.mjs",
+        "timeout": 30
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./dist/hook.mjs",
+        "timeout": 30
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./dist/hook.mjs",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file|run_command|invoke_subagent|send_message|call_mcp_tool|mcp_.*_pm_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./dist/hook.mjs",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./dist/hook.mjs",
+        "timeout": 30
+      }
+    ]
+  }
+}

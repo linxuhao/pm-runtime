@@ -1140,7 +1140,7 @@ var EDIT_TOOLS = /* @__PURE__ */ new Set(["edit_file", "write_file"]);
 var WORK_TOOLS = /* @__PURE__ */ new Set([...EDIT_TOOLS, "run_command"]);
 
 // antigravity/adapter/mcp.ts
-var VERSION = "0.5.1";
+var VERSION = "0.5.2";
 var NAMES = /* @__PURE__ */ new Set([INIT_SPEC.name, ...SPECS.map((s) => s.name)]);
 var toolList = () => [INIT_SPEC, ...SPECS].map((spec) => ({
   name: spec.name,

@@ -21,7 +21,7 @@ Needs a Claude Code build with the function-hooks runtime. See [claude/README.md
 dsh plugin --profile <profile> add "github:linxuhao/pm-runtime#path:dsh"
 ```
 
-Then restart the profile. Needs DSH `>=0.2.2-rc.5 <0.3.0`, Node 24 and pnpm. See [dsh/README.md](dsh/README.md).
+Then restart the profile. Needs DSH `>=0.2.2-rc.5 <0.4.0`, Node 24 and pnpm. See [dsh/README.md](dsh/README.md).
 
 ## Codex CLI
 

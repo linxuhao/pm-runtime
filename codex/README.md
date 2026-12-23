@@ -17,7 +17,7 @@ codex plugin add pm-runtime@pm-runtime
 ```
 
 From a checkout instead: `codex plugin marketplace add /path/to/pm-runtime`. To pin a release,
-name its tag: `codex plugin marketplace add linxuhao/pm-runtime@pm-runtime-codex--v0.5.1`.
+name its tag: `codex plugin marketplace add linxuhao/pm-runtime@pm-runtime-codex--v0.5.2`.
 `codex plugin list` shows `pm-runtime@pm-runtime  installed, enabled` and the version.
 
 Codex copies `codex/` into `$CODEX_HOME/plugins/cache/pm-runtime/pm-runtime/<version>/` and runs

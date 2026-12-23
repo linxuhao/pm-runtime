@@ -4,8 +4,8 @@ pm-runtime keeps a long, human-led DSH session on plan: a plan tree, a focus sta
 detours, the human's decisions, dispatch to subagents, and the time on every message. It is the
 same core as the Claude Code plugin (`../claude`), with a DSH adapter.
 
-Requires DSH `>=0.2.2-rc.5 <0.3.0`, Node 24 or later, and pnpm on PATH (`dsh plugin` runs it).
-Tested on DSH 0.2.2-rc.5 with pnpm 11.7.0.
+Requires DSH `>=0.2.2-rc.5 <0.4.0`, Node 24 or later, and pnpm on PATH (`dsh plugin` runs it).
+Tested on DSH 0.2.2-rc.5 and 0.3.0-rc.4 with pnpm 11.7.0.
 
 ## Install
 
@@ -25,7 +25,7 @@ dsh plugin --profile <profile> add /path/to/pm-runtime/dsh
 to the profile, which mounts pm-runtime. The built plugin (`dist/index.mjs`) is in the
 repository, so neither form runs a build or needs a pnpm `allowBuilds` entry. A checkout is
 linked, not copied: a `git pull` there is the update. To pin a GitHub install to a release,
-put the tag before the path: `"github:linxuhao/pm-runtime#pm-runtime-dsh--v0.5.1&path:dsh"`;
+put the tag before the path: `"github:linxuhao/pm-runtime#pm-runtime-dsh--v0.5.2&path:dsh"`;
 to update, run the `add` again (with the new tag, if pinned).
 
 Restart the profile. `dsh --profile <profile> --dump-config` shows a `# == pm-runtime-dsh`

@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "pm-runtime",
   "displayName": "pm-runtime",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Keeps long, human-led sessions on plan: a plan tree, a focus stack with detours, quote-verified human decisions, and subagent dispatch.",
   "logo": "assets/icon.png",
   "suggestedPrompts": [

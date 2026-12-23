@@ -11,7 +11,7 @@ import { INIT_SPEC, SPECS, type ToolName } from '../src/tools'
 import { findRollout, forkSourceOf, rolloutHeader, withSession } from './session'
 import { METHOD, PROPOSAL_NO_TURN, PROPOSAL_TURN_END, REFUSAL } from './terms'
 
-export const VERSION = '0.5.1'
+export const VERSION = '0.5.2'
 
 export type McpDeps = {
   /** The books' directory ($CODEX_HOME/plugins/data/<plugin>-<marketplace>/sessions). */

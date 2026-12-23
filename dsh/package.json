@@ -1,6 +1,6 @@
 {
   "name": "pm-runtime-dsh",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "pm-runtime on DSH: a plan tree, a focus stack, the human's decisions, dispatch to subagents and the time on every message, for long human-led sessions.",
   "license": "MIT",
   "repository": {
@@ -19,7 +19,7 @@
   "files": ["dist/index.mjs", "cordis.patch.yml", "README.md", "LICENSE"],
   "engines": {
     "node": ">=24",
-    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0"
   },
   "dsh": {
     "bundle": {

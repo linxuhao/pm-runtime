@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2 (2026-12-23)
+
+- **DSH 0.3.** The DSH plugin accepts DSH 0.3 (tested on 0.3.0-rc.4), which refused it for its
+  declared range only. DSH 0.2.2 goes on working. The other plugins are unchanged.
+
 ## 0.5.1 (2026-12-23)
 
 - **Letters keep the focus.** A message that wakes the session and is not yours (a letter that the

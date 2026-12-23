@@ -32,7 +32,8 @@ const DRIVER = String.raw`
 import { createRequire } from 'node:module';
 const require = createRequire(process.env.PM_E2E_DSH_ENTRY);
 const { LlmAdapter, createUserMessage } = await import(require.resolve('@deepseek-ai/dsh-llm'));
-const { buildForkSeed } = await import(require.resolve('@deepseek-ai/dsh-session/fork'));
+// 0.3 exports it from the package itself, 0.2 from /fork.
+const { buildForkSeed } = await import(require.resolve('@deepseek-ai/dsh-session')).then(m => m.buildForkSeed ? m : import(require.resolve('@deepseek-ai/dsh-session/fork')));
 export const name = 'pm-e2e-driver';
 export const inject = ['llm', 'agents', 'compaction', 'goals', 'commands'];
 const URL_ = process.env.PM_E2E_URL, PHASE = process.env.PM_E2E_PHASE;

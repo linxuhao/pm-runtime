@@ -130,9 +130,9 @@ test('unwrapUserRequest, scanTranscript and lastAssistantText read Antigravity t
     JSON.stringify({ step_index: 4, type: 'PLANNER_RESPONSE', source: 'MODEL', content: 'final answer' }),
   ].join('\n') + '\n')
   const first = await scanTranscript(tp, -1)
-  assert.deepEqual(first, { maxStep: 4, userPrompts: ['first prompt'], compacted: true })
+  assert.deepEqual(first, { maxStep: 4, userPrompts: ['first prompt'], compacted: true, isWoken: false })
   const again = await scanTranscript(tp, 4)
-  assert.deepEqual(again, { maxStep: 4, userPrompts: [], compacted: false })
+  assert.deepEqual(again, { maxStep: 4, userPrompts: [], compacted: false, isWoken: false })
   assert.equal(await lastAssistantText(tp), 'final answer')
 })
 
@@ -179,6 +179,11 @@ test('with a plan: human prompt gets [time] + [pm] pin; wakeup gets roundLines w
   const promptsBefore = (await h.books()).project ? (await withSession(h.dir, ROOT, s => s.store.promptRecords())).length : 0
   const wake = h.injected(await h.hook({ hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: nWake, lastUserInput: 'build the API now' }))
   assert.match(wake, /^\[pm\] goal: Ship search/)
+  assert.doesNotMatch(wake, /not the human's/)
+  // A letter, in the frame Antigravity gives a message sent to the conversation.
+  const nLetter = h.appendStep({ type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: 'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-23T00:02:51Z sender=c1 priority=MESSAGE_PRIORITY_HIGH content=[driver d1 · p1] New: 1. This is information.' })
+  const letter = h.injected(await h.hook({ hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: nLetter, lastUserInput: 'build the API now' }))
+  assert.match(letter, /\[pm\] focus: API\n[\s\S]*this message is not the human's/)
   const promptsAfter = (await withSession(h.dir, ROOT, s => s.store.promptRecords())).length
   assert.equal(promptsAfter, promptsBefore, 'wakeup must not duplicate human prompt')
 

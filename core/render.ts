@@ -32,9 +32,15 @@ const inReview = (project: Project) => project.plan.nodes.filter(n => n.state ==
 /** Agent id → node, for the workers dispatched that have not reported. */
 export type Workers = Readonly<Record<string, string>>
 
-export type LineFacts = { turnsSinceLog: number; nudges: readonly string[]; workers?: Workers }
+/** isWake: the lines go beside a message that is not the human's. */
+export type LineFacts = { turnsSinceLog: number; nudges: readonly string[]; workers?: Workers; isWake?: boolean }
 
-/** At most PM_MAX_LINES lines, sent beside every prompt the human types. */
+const OUTSIDE = '[pm] outside the focus? say so, and ask the human: new node, detour, or replan?'
+/** What to do with a message that woke the session: the method's rule for it, in one line. */
+export const WAKE_LINE = '[pm] this message is not the human\'s. Serves the focus? deal with it. Does not, but cannot wait? pm_focus detour, then pop. ' +
+  'Else pm_note it. Then take up what you were doing. A change of plan? ask the human.'
+
+/** At most PM_MAX_LINES lines, sent beside every prompt the human types and every message that wakes the session. */
 export const renderLines = (project: Project, facts: LineFacts): string => {
   const top = project.focus.at(-1)
   const node = top ? nodeById(project.plan, top.node) : undefined
@@ -55,11 +61,9 @@ export const renderLines = (project: Project, facts: LineFacts): string => {
   ].filter(Boolean)
   lines.push(`[pm] ${counts.join(' · ')}`)
   // Every nudge is shown: one line, each clipped, none dropped.
-  lines.push(
-    facts.nudges.length
-      ? `[pm] ${facts.nudges.map(n => clip(oneLine(n), 220)).join(' · ')}`
-      : '[pm] outside the focus? say so, and ask the human: new node, detour, or replan?',
-  )
+  if (facts.nudges.length) lines.push(`[pm] ${facts.nudges.map(n => clip(oneLine(n), 220)).join(' · ')}`)
+  if (facts.isWake) lines.push(WAKE_LINE)
+  else if (!facts.nudges.length) lines.push(OUTSIDE)
   return lines.slice(0, PM_MAX_LINES).join('\n')
 }
 

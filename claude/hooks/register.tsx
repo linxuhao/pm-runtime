@@ -2,7 +2,7 @@
 // and moves between releases; the rules live in src/.
 import { atom, read, update, type Register } from 'claude-code'
 
-import { afterCompaction, countTurn, dispatchNode, freshPending, promptContext, recordDispatch, recordReport, rememberEarly, rememberWords, runCommand, runPmTool, turnNudges, workerCompactionContext, calledNode } from '../src/hooks'
+import { afterCompaction, countTurn, dispatchNode, freshPending, promptContext, recordDispatch, recordReport, rememberEarly, rememberWords, roundLines, runCommand, runPmTool, turnNudges, workerCompactionContext, calledNode } from '../src/hooks'
 import { PmError, type Project } from '../src/model'
 import { renderPmContext } from '../src/render'
 import { contextTimeLine, formatTime, resolveZone, STAMP_EVERY_MS, timeLine } from '../src/time'
@@ -21,6 +21,8 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit'])
 /** Calls that do the work itself; reading and searching with the human is exploration. */
 const WORK_TOOLS = new Set([...EDIT_TOOLS, 'Bash'])
 const HUMAN_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
+/** Who else can wake the session with a message of their own: a plugin, another session. */
+const WAKE_ORIGINS = new Set(['plugin', 'peer', 'peer-send-message'])
 /** What Claude Code's /goal takes as clearing the goal (a bare /goal shows it); any other text is its condition. */
 const GOAL_CONTROLS = new Set(['clear', 'stop', 'off', 'reset', 'none', 'cancel'])
 
@@ -309,7 +311,15 @@ export const register: Register = (on, options) => {
     // Every message the model gets as a user turn carries the time; it is new text, never a rewrite.
     const time = S.stamps ? [stampAt(await clockNow($))] : []
     const withTime = { ...e, context: [...(e.context ?? []), ...time] }
-    if (!HUMAN_ORIGINS.has(e.origin?.kind)) return next(time.length ? withTime : e)
+    if (!HUMAN_ORIGINS.has(e.origin?.kind)) {
+      const s = await ensure($)
+      if (!WAKE_ORIGINS.has(e.origin?.kind) || !(await s.exists())) return next(time.length ? withTime : e)
+      count('prompt.submit:wake')
+      // A plugin may pass on what the human said (asUser). It cannot be quoted, but is no stranger's either.
+      const isWake = !(e.origin?.kind === 'plugin' && e.origin.asUser)
+      const lines = await serial(() => roundLines(s, S.pending, isWake))
+      return next({ ...e, context: [...withTime.context, lines] })
+    }
     count('prompt.submit')
     const s = await ensure($)
     if (!(await s.exists())) {

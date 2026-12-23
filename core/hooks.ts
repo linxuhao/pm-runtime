@@ -14,6 +14,13 @@ export type AgentKind = 'worker' | 'reviewer'
 /** Called with the books after a change; undefined once the plan has ended. */
 type OnChange = (project: Project | undefined) => unknown
 
+/**
+ * The first words of a wake by the aitelier-driver plugin. Codex and Antigravity do not tell a
+ * plugin who sent a message, so there these words do; Claude Code and DSH name the sender.
+ */
+const DRIVER_WAKE = /^\[driver [^\]\n]+ · [^\]\n]+\] New: \d/
+export const isDriverWake = (text: string): boolean => DRIVER_WAKE.test(text.trimStart())
+
 // ---- what an adapter holds between hooks ---------------------------------------------
 
 /**
@@ -58,13 +65,14 @@ export const promptContext = async (
 }
 
 /**
- * The [pm] lines alone, for a round the host starts on its own (a goal loop's next round):
- * not the human's words, so nothing is kept to quote. The nudges waiting are shown once.
+ * The [pm] lines alone, for a round the host starts on its own (a goal loop's next round) or,
+ * with isWake, for a message that is not the human's (a letter, another plugin): not the human's
+ * words, so nothing is kept to quote. The nudges waiting are shown once.
  */
-export const roundLines = async (store: Store, pending: Pending): Promise<string> => {
+export const roundLines = async (store: Store, pending: Pending, isWake = false): Promise<string> => {
   const project = await store.load()
   const rt = await store.runtime()
-  const lines = renderLines(project, { turnsSinceLog: rt.turns - rt.last_log_turn, nudges: pending.nudges, workers: rt.dispatches })
+  const lines = renderLines(project, { turnsSinceLog: rt.turns - rt.last_log_turn, nudges: pending.nudges, workers: rt.dispatches, isWake })
   pending.nudges.length = 0
   return lines
 }

@@ -88,6 +88,15 @@ const goalObjective = (args: string): string | undefined => {
 /** Messages that are input to the main session (beside the human's): a goal round, a child's settlement or message. */
 const INPUT_KINDS = new Set(['user', 'goal', 'subagent-settled', 'agent-message'])
 
+/**
+ * Whether a message of another plugin's opened the turn (a letter). Only what the turn took from the
+ * inbox counts: a plugin may also add a message of its own to a step that something else brought.
+ */
+const isWoken = (payload: { messages?: readonly DshMessage[]; step?: number }): boolean => {
+  const kinds = (payload.messages ?? []).map(m => m.source?.kind ?? 'user').filter(k => k !== SOURCE_KIND)
+  return payload.step === 1 && kinds.length > 0 && !kinds.some(k => INPUT_KINDS.has(k))
+}
+
 /** One root session's books and what the hooks keep for it in memory. */
 export class Books {
   readonly session: DshSession
@@ -362,11 +371,11 @@ export class PmRuntime {
 
   // ---- agent/pre-step: [time], the [pm] lines, the brief, and a worker's <pm-context> -----------
 
-  async preStep(payload: { agent: DshAgent; signal?: AbortSignal }, next: () => Promise<Decision>): Promise<Decision> {
+  async preStep(payload: { agent: DshAgent; signal?: AbortSignal; messages?: readonly DshMessage[]; step?: number }, next: () => Promise<Decision>): Promise<Decision> {
     const decision = await next()
     if (decision.kind !== 'enter' || payload.signal?.aborted) return decision
     try {
-      const add = isChild(payload.agent.session) ? await this.childStep(payload.agent, decision) : await this.rootStep(payload.agent, decision)
+      const add = isChild(payload.agent.session) ? await this.childStep(payload.agent, decision) : await this.rootStep(payload.agent, decision, isWoken(payload))
       return add ? { ...decision, messages: [...(decision.messages ?? []), add] } : decision
     } catch (error) {
       // A failure here never stops the step: it goes on without the [pm] message.
@@ -375,7 +384,7 @@ export class PmRuntime {
     }
   }
 
-  private async rootStep(agent: DshAgent, decision: Decision): Promise<DshMessage | undefined> {
+  private async rootStep(agent: DshAgent, decision: Decision, woken: boolean): Promise<DshMessage | undefined> {
     const books = await this.open(agent.session)
     const messages = (decision.messages ?? []).filter(m => m.source?.kind !== SOURCE_KIND)
     const human = messages.filter(m => (m.source?.kind ?? 'user') === 'user')
@@ -383,7 +392,7 @@ export class PmRuntime {
     const parts: string[] = []
     let brief: number | undefined
     // Every message the model gets as input carries the time; it is new text, never a rewrite.
-    if (input && this.stamps) parts.push(this.stampAt(books, this.now()))
+    if ((input || woken) && this.stamps) parts.push(this.stampAt(books, this.now()))
     const plan = books.hasPlan()
     // After a compaction the brief comes back at the next step, whatever brought it.
     if (plan && books.epoch > 0 && books.briefedEpoch !== books.epoch && books.queuedEpoch !== books.epoch) {
@@ -413,6 +422,9 @@ export class PmRuntime {
     } else if (plan && messages.some(m => m.source?.kind === 'goal')) {
       // A goal round: the model orients itself from the [pm] lines, as on a human's turn; the brief is the human's.
       parts.push(await books.serial(() => roundLines(books.store, books.pending)))
+    } else if (plan && woken) {
+      this.count('wake')
+      parts.push(await books.serial(() => roundLines(books.store, books.pending, true)))
     }
     // A fork's first step carries a pointer to its own books, so a fork of it finds them.
     if (!parts.length && !books.pointed && books.journal.rev > 0) parts.push(FORK_LINE)

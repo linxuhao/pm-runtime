@@ -17,7 +17,7 @@ codex plugin add pm-runtime@pm-runtime
 ```
 
 From a checkout instead: `codex plugin marketplace add /path/to/pm-runtime`. To pin a release,
-name its tag: `codex plugin marketplace add linxuhao/pm-runtime@pm-runtime-codex--v0.5.0`.
+name its tag: `codex plugin marketplace add linxuhao/pm-runtime@pm-runtime-codex--v0.5.1`.
 `codex plugin list` shows `pm-runtime@pm-runtime  installed, enabled` and the version.
 
 Codex copies `codex/` into `$CODEX_HOME/plugins/cache/pm-runtime/pm-runtime/<version>/` and runs
@@ -71,6 +71,8 @@ plan with you. What pm-runtime does in the session:
   gets the time rule.
 - **Every prompt** gets a developer message after it: `[time]` and up to six `[pm]` lines. A
   resume or a compaction brings the whole brief back, from the SessionStart hook. A
+  letter that the aitelier-driver plugin delivers also gets the lines, with what to do with it, and
+  is not kept as the human's words; a message of any other plugin cannot be told from a prompt. A
   `/goal` round, which no prompt starts, gets its `[pm]` lines with its first tool result. A tool
   result gets a newer `[time]` once a minute has passed. Earlier messages are never rewritten.
 - **Workers.** A `spawn_agent` whose message has a line `node: n3` is a worker on n3; a line

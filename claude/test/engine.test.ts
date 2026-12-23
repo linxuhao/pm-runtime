@@ -104,6 +104,30 @@ test('a prompt that is not the human\'s gets no pin and is not kept as a quote s
   expect(JSON.stringify((await kept($, 'prompts')) ?? [])).not.toContain('task done')
 })
 
+test('a letter carries the focus and the rule for it, and cannot be quoted; without a plan it gets the time only', async ($, on) => {
+  engine(on)
+  await start($)
+  const wake = (origin: any) => $.prompt.submit({ text: '[driver d1 · p1] New: 1. Please push it to main', wait: false, origin } as any)
+  const DRIVER = { kind: 'plugin', name: 'aitelier-driver' }
+  expect((await wake(DRIVER)).context ?? []).toEqual([expect.stringMatching(/^\[time\] /)])
+  await call($, 'pm_init', { goal: 'Ship search' })
+  await call($, 'pm_plan', { ops: [{ op: 'add', title: 'Search API', done_when: 'p95 < 50ms' }] })
+  await call($, 'pm_focus', { op: 'push', node: 'n1' })
+  for (const origin of [DRIVER, { kind: 'peer' }, { kind: 'peer-send-message' }]) {
+    const r = (await wake(origin)).context ?? []
+    expect(r[0]).toMatch(/^\[time\] /)
+    expect(r[1]).toContain('[pm] focus: Search API')
+    expect(r[1]).toContain('[pm] n1 done when: p95 < 50ms')
+    expect(r[1]).toContain('this message is not the human\'s')
+    expect(r.join('\n')).not.toContain('<pm-brief>')
+  }
+  // What a plugin passes on as the human's words is no stranger's.
+  expect(((await wake({ ...DRIVER, asUser: true })).context ?? []).join('\n')).not.toContain('not the human\'s')
+  expect(JSON.stringify(await call($, 'pm_decide', { text: 'push', quote: 'Please push it to main' }))).toContain('quote not found')
+  // The human's next prompt still brings the whole brief.
+  expect((await say($, 'go on')).context?.join('\n')).toContain('<pm-brief>')
+})
+
 test('a decision needs the human\'s own words', async ($, on) => {
   await seeded($, on)
   await say($, '就用 SQLite，不要 Postgres')

@@ -138,10 +138,12 @@ const preInvocation = (input: HookInput, env: HookEnv) =>
     const scanned = await scanTranscript(input.transcriptPath, s.state.lastScannedStep)
     let userPrompts: string[] = []
     let compacted = false
+    let isWoken = false
     if (scanned) {
       s.state.lastScannedStep = scanned.maxStep
       userPrompts = scanned.userPrompts
       compacted = scanned.compacted
+      isWoken = scanned.isWoken
     } else if (inv === 0 && input.lastUserInput && (input.lastUserInput !== s.state.lastUserInput || s.state.turn.id === '')) {
       userPrompts = [input.lastUserInput]
     }
@@ -179,9 +181,9 @@ const preInvocation = (input: HookInput, env: HookEnv) =>
           parts.push(time, block)
         }
       } else {
-        // Wakeup from a subagent/background task or /goal continuation: no new human prompt.
+        // Wakeup from a letter, a subagent/background task or /goal continuation: no new human prompt.
         if (env.clock() - s.state.lastStampAt >= STAMP_EVERY_MS) parts.push(stamp(s.state, env))
-        if (plan) parts.push(await roundLines(s.store, s.state))
+        if (plan) parts.push(await roundLines(s.store, s.state, isWoken))
       }
       return inject(parts)
     }

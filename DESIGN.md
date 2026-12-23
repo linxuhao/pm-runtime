@@ -158,6 +158,17 @@ lines:
 [pm] outside the focus? say so, and ask the human: new node, detour, or replan?
 ```
 
+A message that is not the human's but wakes the session (another plugin's, such as a letter that
+aitelier-driver delivers; on Claude Code also another session's) carries the same lines, and its
+last one says what to do with it: deal with it when it serves the focus, a detour when it cannot
+wait, else a note; then back, and the human for a change of plan. Without them the turn most
+likely to drift was the one that saw no focus. Such a message is never kept as the human's words,
+so a letter cannot be quoted as a decision. Claude Code and DSH name the sender; Codex and
+Antigravity do not, so there a letter is known by the driver plugin's first words, and another
+plugin's message is not told apart. Books of the work itself stay where they are: a node names
+the task's id in its tracker (AItelier's State DAG), and the tracker says when the task is done;
+pm_done only closes the node.
+
 When there are nudges, the last line carries all of them, joined, in place of the drift
 line; none is dropped (AItelier `416970d154`: nothing cut silently). The drift line carries
 the collaborative part. Claude does not decide alone that something

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1 (2026-12-23)
+
+- **Letters keep the focus.** A message that wakes the session and is not yours (a letter that the
+  aitelier-driver plugin delivers, another plugin's message, on Claude Code another session's) now
+  carries the goal, the focus and what to do with it: deal with it if it serves the focus, a
+  detour if it cannot wait, else a note, and then back to the work.
+- **A letter is not your word (Codex).** Codex hands a delivered letter over as a prompt, and its
+  text was kept as yours, so a decision could quote it. It no longer is.
+- **Work with a tracker of its own.** The method says that AItelier's State DAG, or an issue
+  tracker, decides which tasks there are and when one is done; a node only names the task's id.
+- **Antigravity.** The plugin for the Antigravity CLI is part of this release.
+
 ## 0.5.0 (2026-12-07)
 
 pm-runtime now runs on three hosts from one repository.

@@ -8,6 +8,7 @@ import { mkdir, open, readFile, rename } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { isDriverWake } from '../src/hooks'
 import { Store } from '../src/store'
 import { fileOf, Journal, stemOf, withLock, type JournalOptions } from './journal'
 
@@ -128,6 +129,8 @@ export type TranscriptScan = {
   maxStep: number
   userPrompts: string[]
   compacted: boolean
+  /** The driver plugin sent a message: a letter, not a subagent's settlement. */
+  isWoken: boolean
 }
 
 const COMPACTION_TYPE = /COMPACT|CHECKPOINT|SUMMARY/i
@@ -143,6 +146,7 @@ export const scanTranscript = async (transcriptPath: string | undefined, afterSt
   let maxStep = afterStep
   const userPrompts: string[] = []
   let compacted = false
+  let isWoken = false
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue
     let entry: Record<string, unknown>
@@ -161,9 +165,13 @@ export const scanTranscript = async (transcriptPath: string | undefined, afterSt
       if (content) userPrompts.push(content)
     } else if (COMPACTION_TYPE.test(type)) {
       compacted = true
+    } else if (type === 'SYSTEM_MESSAGE' && typeof entry.content === 'string') {
+      // Antigravity's own frame stands before the text that was sent.
+      const sent = entry.content.split(' content=')
+      if (sent.length > 1 && isDriverWake(sent.slice(1).join(' content='))) isWoken = true
     }
   }
-  return { maxStep, userPrompts, compacted }
+  return { maxStep, userPrompts, compacted, isWoken }
 }
 
 /** Reads the last non-empty PLANNER_RESPONSE content from a subagent's transcript as a fallback report. */

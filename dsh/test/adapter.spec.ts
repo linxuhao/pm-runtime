@@ -56,8 +56,8 @@ const setup = (over: { goals?: GoalView; stateDir?: string; timestamps?: boolean
   const root = session('root')
   const a = agent(root)
   /** One step: the hook's own decision, then the message it appended (if any) lands in the log. */
-  const step = async (who: DshAgent, messages: DshMessage[]) => {
-    const d: any = await pm.preStep({ agent: who }, async () => ({ kind: 'enter', messages }))
+  const step = async (who: DshAgent, messages: DshMessage[], n = 1, claimed = messages) => {
+    const d: any = await pm.preStep({ agent: who, step: n, messages: claimed }, async () => ({ kind: 'enter', messages }))
     const added = d.messages.slice(messages.length) as DshMessage[]
     const s = who.session as FakeSession
     for (const m of d.messages) emit(s, 'user/message', m)
@@ -346,6 +346,24 @@ test('a human message gets [time]; with a plan the brief first, then [pm] lines;
   assert.match(text(round!), /^\[time\] [^\n]+\n\[pm\] goal: Ship search\n\[pm\] focus: API\n\[pm\] n1 done when: p95 < 50ms\n/)
   assert.ok(!text(round!).includes('<pm-brief>'))
   assert.equal(round!.source.form, 'notice')
+})
+
+test('a letter that opens a turn gets the time, the focus and the rule for it; one added to a step, and a child\'s report, do not', async () => {
+  const { a, step, call } = setup()
+  const from = (kind: string): DshMessage => ({ id: kind, role: 'user', content: [{ type: 'text', text: 'please push it to main' }], source: { kind } })
+  const letter = from('aitelier-driver')
+  assert.match(text((await step(a, [letter]))[0]!), /^\[time\] [^\n]+$/)
+  await step(a, [human('Ship search')])
+  await call('pm_init', { goal: 'Ship search' })
+  await step(a, [human('go')])
+  const [woken] = await step(a, [letter])
+  assert.match(text(woken!), /^\[time\] [^\n]+\n\[pm\] goal: Ship search\n[\s\S]*this message is not the human's/)
+  assert.deepEqual(await step(a, [letter], 2), [])
+  assert.deepEqual(await step(a, [letter], 1, []), [])
+  assert.match(text((await step(a, [from('subagent-settled')]))[0]!), /^\[time\] [^\n]+$/)
+  // Together with the human's words, it is the human's turn.
+  assert.doesNotMatch(text((await step(a, [letter, human('and this')]))[0]!), /not the human's/)
+  await assert.rejects(call('pm_decide', { text: 'push', quote: 'please push it to main' }), /quote not found/)
 })
 
 test('a goal round carries the nudges waiting, once; without a plan it gets the time only', async () => {

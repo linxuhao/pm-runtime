@@ -3,7 +3,7 @@
 // what Codex reads from stdout: context for the model, or a PreToolUse decision.
 
 import {
-  afterCompaction, countTurn, dispatchNode, promptContext, recordDispatch, recordReport, rememberEarly, roundLines, turnNudges,
+  afterCompaction, countTurn, dispatchNode, isDriverWake, promptContext, recordDispatch, recordReport, rememberEarly, roundLines, turnNudges,
 } from '../src/hooks'
 import { TIME_RULE } from '../src/method'
 import { renderBrief, renderPmContext } from '../src/render'
@@ -152,7 +152,10 @@ const userPrompt = (input: HookInput, env: HookEnv) =>
     turnOf(s.state, input.turn_id).lined = true
     const time = stamp(s.state, env)
     const text = input.prompt ?? ''
-    if (!(await s.store.exists())) {
+    const plan = await s.store.exists()
+    // A letter comes in as a prompt like any other: its words are not the human's, so none are kept.
+    if (isDriverWake(text)) return context('UserPromptSubmit', [time, plan ? await roundLines(s.store, s.state, true) : undefined])
+    if (!plan) {
       rememberEarly(s.state, text, iso(env))
       return context('UserPromptSubmit', [time])
     }

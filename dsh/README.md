@@ -25,7 +25,7 @@ dsh plugin --profile <profile> add /path/to/pm-runtime/dsh
 to the profile, which mounts pm-runtime. The built plugin (`dist/index.mjs`) is in the
 repository, so neither form runs a build or needs a pnpm `allowBuilds` entry. A checkout is
 linked, not copied: a `git pull` there is the update. To pin a GitHub install to a release,
-put the tag before the path: `"github:linxuhao/pm-runtime#pm-runtime-dsh--v0.5.0&path:dsh"`;
+put the tag before the path: `"github:linxuhao/pm-runtime#pm-runtime-dsh--v0.5.1&path:dsh"`;
 to update, run the `add` again (with the new tag, if pinned).
 
 Restart the profile. `dsh --profile <profile> --dump-config` shows a `# == pm-runtime-dsh`
@@ -62,7 +62,8 @@ plan with you. What pm-runtime does in the session:
 - Once a plan exists, the system prompt carries the method (how to work as the PM), and every
   message the human types gets a `[pm]` message after it: `[time]` and up to six `[pm]` lines,
   or the whole brief when the conversation does not hold it yet. Earlier messages are never
-  rewritten. A `/goal` round gets `[time]` and the `[pm]` lines too, not the brief. A tool
+  rewritten. A letter or another plugin's message that opens a turn gets `[time]` and the `[pm]`
+  lines, with what to do with it. A `/goal` round gets `[time]` and the `[pm]` lines too, not the brief. A tool
   result gets a newer `[time]` once a minute has passed.
 - The objective of a `/goal` the human types (`/goal <objective>`, `/goal edit <objective>`) is
   kept with their messages, so a decision can quote it. `clear`, `pause`, `resume` are not.

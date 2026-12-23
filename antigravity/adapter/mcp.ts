@@ -13,7 +13,7 @@ import { INIT_SPEC, SPECS, type ToolName } from '../src/tools'
 import { withSession } from './session'
 import { METHOD, PROPOSAL_NO_TURN, PROPOSAL_TURN_END, REFUSAL } from './terms'
 
-export const VERSION = '0.5.0'
+export const VERSION = '0.5.1'
 
 export type McpDeps = {
   /** The books' directory (<PLUGIN_DATA>/sessions). */

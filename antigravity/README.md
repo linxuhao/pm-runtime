@@ -48,7 +48,8 @@ plan with you. What pm-runtime does in the session:
 - **Every human prompt** (`PreInvocation` reading `transcriptPath` to distinguish real
   `USER_INPUT` turns from subagent wakeups and `/goal` rounds) gets `[time]` and up to six
   `[pm]` lines. In a long turn, a follow-up model call gets a fresh `[time]` once a minute has
-  passed. When a compaction/checkpoint step appears in the transcript, the next `PreInvocation`
+  passed. A letter that the aitelier-driver plugin wakes the session with gets the same lines and one
+  on how to deal with it; its words do not count as the human's. When a compaction/checkpoint step appears in the transcript, the next `PreInvocation`
   re-injects the full brief, rules, and last log lines.
 - **Workers and reviewers.** Dispatch with `invoke_subagent` using `TypeName: "pm-worker"` or
   `TypeName: "pm-reviewer"` (or put a `node: n3` / `review: n3` line in any subagent's

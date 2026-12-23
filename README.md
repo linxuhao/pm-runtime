@@ -42,6 +42,20 @@ agy plugin install https://github.com/linxuhao/pm-runtime/tree/main/antigravity
 Or from a checkout: `agy plugin install ./antigravity`. Needs Antigravity CLI `>=1.5.22` (or
 App `>=2.38.0`) and Node 22+. See [antigravity/README.md](antigravity/README.md).
 
+## Together with aitelier-driver
+
+[aitelier-driver](https://github.com/linxuhao/AItelier/tree/main/integrations/aitelier-driver)
+makes a session a driver of an AItelier project and wakes it when a letter comes. The two are
+made to be used together, and neither needs the other:
+
+- AItelier's State DAG keeps the whole work: which tasks there are, who does them, and when
+  one is done.
+- pm-runtime keeps this session on its focus. A node names a State task by its id and does not
+  copy it.
+- A letter does not move the focus. It is dealt with if it serves the focus, a detour if it
+  cannot wait, else a note; a change of plan is asked of the human. A letter's words never count
+  as the human's.
+
 ## What is in this repository
 
 | Folder | What it is |
